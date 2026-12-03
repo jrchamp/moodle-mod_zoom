@@ -47,9 +47,13 @@ $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context
 echo $OUTPUT->header();
 echo html_writer::tag('h1', get_string('getmeetingreports', 'mod_zoom'));
 $hostuuids = $DB->get_fieldset_select('zoom', 'DISTINCT host_id', 'course = ?', [$courseid]);
-$meetingtask = new \mod_zoom\task\get_meeting_reports();
-// Buffer output so it can be escaped.
-ob_start();
-$meetingtask->execute($startdate, $enddate, $hostuuids);
-echo html_writer::tag('pre', s(ob_get_clean()));
+if (empty($hostuuids)) {
+    echo html_writer::tag('p', get_string('nozoomsfound', 'mod_zoom'));
+} else {
+    $meetingtask = new \mod_zoom\task\get_meeting_reports();
+    // Buffer output so it can be escaped.
+    ob_start();
+    $meetingtask->execute($startdate, $enddate, $hostuuids, $courseid);
+    echo html_writer::tag('pre', s(ob_get_clean()));
+}
 echo $OUTPUT->footer();

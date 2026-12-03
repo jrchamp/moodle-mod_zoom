@@ -25,11 +25,13 @@
 defined('MOODLE_INTERNAL') || die();
 
 $definitions = [
-    'zoomid' => [
-        'mode' => cache_store::MODE_SESSION,
-    ],
     'zoommeetingsecurity' => [
         'mode' => cache_store::MODE_APPLICATION,
+    ],
+    'zoomuser' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'ttl' => 300,
     ],
     'oauth' => [
         'mode' => cache_store::MODE_APPLICATION,

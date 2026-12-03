@@ -56,7 +56,7 @@ class restore_activity_structure_step extends \restore_activity_structure_step {
      * @param array $data parsed element data
      */
     protected function process_zoom($data) {
-        global $DB;
+        global $DB, $USER;
 
         $data = (object) $data;
 
@@ -65,11 +65,45 @@ class restore_activity_structure_step extends \restore_activity_structure_step {
 
         // Either create a new meeting or set meeting as expired.
         try {
-            // FIXME: Do we provide course context? That won't have the right activity names etc.
-            $cmid = null;
-            $updateddata = zoom_webservice()->create_meeting($data, $cmid);
-            $data = populate_zoom_from_response($data, $updateddata);
-            $data->exists_on_zoom = ZOOM_MEETING_EXISTS;
+            // Never trust identity fields from the backup.
+            unset($data->alternative_hosts, $data->schedule_for);
+
+            $restorerid = $this->task->get_userid();
+            $createmeeting = true;
+            // Cron and administrator restores keep the original host so ownership is preserved.
+            if (!empty($restorerid) && !is_siteadmin($restorerid)) {
+                // Find the Zoom account of the user performing the restore.
+                $restorer = false;
+                if (!empty($USER->id) && $restorerid == $USER->id) {
+                    $restorer = zoom_get_user_id(false);
+                } else if ($restoreruser = get_complete_user_data('id', $restorerid)) {
+                    $zoomuser = zoom_get_user(zoom_get_api_identifier($restoreruser), false);
+                    if ($zoomuser !== false && !empty($zoomuser->id)) {
+                        $restorer = $zoomuser->id;
+                    }
+                }
+
+                if ($restorer !== false) {
+                    // Re-host the meeting under the user performing the restore.
+                    $data->host_id = $restorer;
+                } else {
+                    // The restoring user has no Zoom account, so do not create a meeting
+                    // under an identity taken from the backup.
+                    $data->join_url = '';
+                    $data->meeting_id = 0;
+                    $data->exists_on_zoom = ZOOM_MEETING_EXPIRED;
+                    $createmeeting = false;
+                    debugging('Zoom meeting not restored: the restoring user has no Zoom account.', DEBUG_DEVELOPER);
+                }
+            }
+
+            if ($createmeeting) {
+                // FIXME: Do we provide course context? That won't have the right activity names etc.
+                $cmid = null;
+                $updateddata = zoom_webservice()->create_meeting($data, $cmid);
+                $data = populate_zoom_from_response($data, $updateddata);
+                $data->exists_on_zoom = ZOOM_MEETING_EXISTS;
+            }
         } catch (moodle_exception $e) {
             $data->join_url = '';
             $data->meeting_id = 0;

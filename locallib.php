@@ -374,27 +374,23 @@ function zoom_get_state($zoom) {
 function zoom_get_user_id($required = true) {
     global $USER;
 
-    $cache = cache::make('mod_zoom', 'zoomid');
-    if (!($zoomuserid = $cache->get($USER->id))) {
-        $zoomuserid = false;
-        try {
-            $zoomuser = zoom_get_user(zoom_get_api_identifier($USER));
-            if ($zoomuser !== false && isset($zoomuser->id) && ($zoomuser->id !== false)) {
-                $zoomuserid = $zoomuser->id;
-                $cache->set($USER->id, $zoomuserid);
-            }
-            // If user does not have a Zoom account, throw an error.
-            if ($required && $zoomuser === false) {
-                throw new moodle_exception('zoomerr_usernotfound', 'mod_zoom', '', get_config('zoom', 'zoomurl'));
-            }
-        } catch (moodle_exception $error) {
-            if ($required) {
-                throw $error;
-            }
+    try {
+        // Cached misses are short-lived, so a newly activated account will be picked up soon.
+        $zoomuser = zoom_get_user(zoom_get_api_identifier($USER));
+        if ($zoomuser !== false && !empty($zoomuser->id)) {
+            return $zoomuser->id;
+        }
+        // If user does not have a Zoom account, throw an error.
+        if ($required) {
+            throw new moodle_exception('zoomerr_usernotfound', 'mod_zoom', '', get_config('zoom', 'zoomurl'));
+        }
+    } catch (moodle_exception $error) {
+        if ($required) {
+            throw $error;
         }
     }
 
-    return $zoomuserid;
+    return false;
 }
 
 /**
@@ -576,9 +572,7 @@ function zoom_get_selectable_alternative_hosts_list(context $context) {
         // capability as selectable and leave this aspect as possible improvement for the future.
         // At least, Zoom does not care if the user who is the host adds himself as alternative host as well.
 
-        // Verify that the user really has a Zoom account.
-        // Furthermore, verify that the user's status is active. Adding a pending or inactive user as alternative host will result
-        // in a Zoom API error otherwise.
+        // Verify that the user really has an active Zoom account.
         $zoomuser = zoom_get_user($u->email);
         if ($zoomuser !== false && $zoomuser->status === 'active') {
             // Add user to array of users.
@@ -1237,16 +1231,37 @@ function zoom_webservice() {
 }
 
 /**
- * Helper to get a Zoom user, efficiently.
+ * Helper to get a Zoom user, caching the result for a short time.
  *
  * @param string|int $identifier The user's email or the user's ID per Zoom API.
+ * @param bool $cachenotfound Whether to cache users that are not found across requests.
  * @return stdClass|false If user is found, returns a Zoom user object. Otherwise, returns false.
  */
-function zoom_get_user($identifier) {
+function zoom_get_user($identifier, $cachenotfound = true) {
     static $users = [];
 
-    if (!isset($users[$identifier])) {
-        $users[$identifier] = zoom_webservice()->get_user($identifier);
+    if (isset($users[$identifier])) {
+        return $users[$identifier];
+    }
+
+    $cache = cache::make('mod_zoom', 'zoomuser');
+    $key = sha1(strtolower((string) $identifier));
+    $cached = $cache->get($key);
+
+    if (is_object($cached)) {
+        $users[$identifier] = $cached;
+        return $users[$identifier];
+    }
+
+    // Cached misses are stored as a timestamp and only honoured for a short time.
+    if ($cachenotfound && is_int($cached) && (time() - $cached) < MINSECS) {
+        $users[$identifier] = false;
+        return $users[$identifier];
+    }
+
+    $users[$identifier] = zoom_webservice()->get_user($identifier);
+    if ($users[$identifier] !== false || $cachenotfound) {
+        $cache->set($key, $users[$identifier] === false ? time() : $users[$identifier]);
     }
 
     return $users[$identifier];

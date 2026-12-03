@@ -102,7 +102,6 @@ final class get_meeting_reports_test extends advanced_testcase {
      */
     public function test_format_participant_matching(): void {
         global $DB;
-        return;
 
         // 1) If user does not match, verify that we are using data from Zoom.
         $participant = $this->meetingtask->format_participant($this->zoomdata, 1, [], []);
@@ -185,6 +184,32 @@ final class get_meeting_reports_test extends advanced_testcase {
         $this->assertEquals($participant['name'], $newparticipant['name']);
         // Email should match what Zoom gives us.
         $this->assertEquals($this->zoomdata->user_email, $newparticipant['user_email']);
+    }
+
+    /**
+     * Make sure a self-chosen "(id)" display name cannot override the Zoom email.
+     */
+    public function test_format_participant_spoofed_id(): void {
+        $user = $this->getDataGenerator()->create_user(['email' => 'real@example.com']);
+        $other = $this->getDataGenerator()->create_user(['email' => 'other@example.com']);
+        $course = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id);
+        $this->getDataGenerator()->enrol_user($other->id, $course->id);
+        [$names, $emails] = $this->meetingtask->get_enrollments($course->id);
+
+        // The participant claims to be the other user, but Zoom reports the real user's email.
+        $participant = (object) [
+            'id' => '',
+            'user_id' => 123,
+            'name' => '(' . $other->id . ') ' . strtoupper(fullname($other)),
+            'user_email' => $user->email,
+            'join_time' => '2023-05-01T15:00:00Z',
+            'leave_time' => '2023-05-01T15:30:00Z',
+            'duration' => 30 * 60,
+        ];
+
+        $formatted = $this->meetingtask->format_participant($participant, 1, $names, $emails);
+        $this->assertEquals($user->id, $formatted['userid']);
     }
 
     /**

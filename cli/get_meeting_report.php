@@ -77,7 +77,8 @@ if (!empty($options['hostuuid'])) {
 // Turn on debugging so we can see the detailed progress.
 set_debugging(DEBUG_DEVELOPER, true);
 
+$courseid = !empty($options['courseid']) ? (int) $options['courseid'] : null;
 $meetingtask = new mod_zoom\task\get_meeting_reports();
-$meetingtask->execute($options['start'], $options['end'], $hostuuids);
+$meetingtask->execute($options['start'], $options['end'], $hostuuids, $courseid);
 
 cli_writeln('DONE!');

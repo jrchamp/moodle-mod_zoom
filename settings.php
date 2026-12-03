@@ -32,12 +32,13 @@ if ($hassiteconfig && $ADMIN->fulltree) {
     require_once($CFG->dirroot . '/mod/zoom/locallib.php');
 
     // Test whether connection works and display result to user.
-    if (!CLI_SCRIPT && $PAGE->url == $CFG->wwwroot . '/' . $CFG->admin . '/settings.php?section=' . $settings->name) {
+    if (!CLI_SCRIPT && $PAGE->url == $CFG->wwwroot . '/admin/settings.php?section=' . $settings->name) {
         $status = 'connectionfailed';
         $notifyclass = notification::NOTIFY_ERROR;
         $errormessage = '';
         try {
-            zoom_get_user(zoom_get_api_identifier($USER));
+            // Bypass the cache so this actually tests the connection.
+            zoom_webservice()->get_user(zoom_get_api_identifier($USER));
             $status = 'connectionok';
             $notifyclass = notification::NOTIFY_SUCCESS;
         } catch (webservice_exception $error) {
