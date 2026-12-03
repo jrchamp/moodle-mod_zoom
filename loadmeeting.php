@@ -26,6 +26,7 @@ require(__DIR__ . '/../../config.php');
 require_once(__DIR__ . '/locallib.php');
 
 require_login();
+require_sesskey();
 
 // Course_module ID.
 $id = required_param('id', PARAM_INT);

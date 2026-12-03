@@ -815,13 +815,13 @@ class webservice {
         // Checks whether we need to recycle licenses and acts accordingly.
         // Classic: user:read:admin.
         // Granular: user:read:user:admin.
-        if ($this->recyclelicenses && $this->make_call("users/$zoomuserid")->type == ZOOM_USER_TYPE_BASIC) {
+        if ($this->recyclelicenses && $this->make_call('users/' . rawurlencode($zoomuserid))->type == ZOOM_USER_TYPE_BASIC) {
             $licenseisavailable = !$this->paid_user_limit_reached();
             if (!$licenseisavailable) {
-                $leastrecentlyactivepaiduserid = $this->get_least_recently_active_paid_user_id();
+                $demoteuserid = $this->get_least_recently_active_paid_user_id();
                 // Changes least_recently_active_user to a basic user so we can use their license.
-                if ($leastrecentlyactivepaiduserid) {
-                    $this->make_call("users/$leastrecentlyactivepaiduserid", ['type' => ZOOM_USER_TYPE_BASIC], 'patch');
+                if ($demoteuserid) {
+                    $this->make_call('users/' . rawurlencode($demoteuserid), ['type' => ZOOM_USER_TYPE_BASIC], 'patch');
                     $licenseisavailable = true;
                 }
             }
@@ -830,7 +830,7 @@ class webservice {
             // Classic: user:write:admin.
             // Granular: user:update:user:admin.
             if ($licenseisavailable) {
-                $this->make_call("users/$zoomuserid", ['type' => ZOOM_USER_TYPE_PRO], 'patch');
+                $this->make_call('users/' . rawurlencode($zoomuserid), ['type' => ZOOM_USER_TYPE_PRO], 'patch');
             }
         }
     }
@@ -851,7 +851,7 @@ class webservice {
         // Granular: meeting:write:meeting:admin.
         // Classic: webinar:write:admin.
         // Granular: webinar:write:webinar:admin.
-        $url = "users/$zoom->host_id/" . (!empty($zoom->webinar) ? 'webinars' : 'meetings');
+        $url = 'users/' . rawurlencode($zoom->host_id) . '/' . (!empty($zoom->webinar) ? 'webinars' : 'meetings');
         return $this->make_call($url, $this->database_to_api($zoom, $cmid), 'post');
     }
 

@@ -35,6 +35,10 @@ $context = context_module::instance($cm->id);
 // This capability is for managing Zoom instances in general.
 require_capability('mod/zoom:addinstance', $context);
 
+if ($zoom->exists_on_zoom != ZOOM_MEETING_EXPIRED) {
+    throw new moodle_exception('recreatenotneeded', 'mod_zoom');
+}
+
 $PAGE->set_url('/mod/zoom/recreate.php', ['id' => $cm->id]);
 
 // Create a new meeting with Zoom API to replace the missing one.

@@ -87,6 +87,7 @@ class send_ical_notifications extends scheduled_task {
         FROM {event}
         WHERE modulename = :zoommodulename
         AND eventtype = :zoomeventtype
+        AND visible = 1
         AND timemodified >= :onehourago
         AND timemodified <= :tenminutesago';
 
@@ -279,7 +280,16 @@ class send_ical_notifications extends scheduled_task {
         }
 
         $info = new info_module($cminfo);
-        return $info->filter_user_list($users);
+        $users = $info->filter_user_list($users);
+
+        // Do not notify users who cannot see a hidden activity.
+        if (!$cminfo->visible) {
+            $users = array_filter($users, function ($user) use ($cminfo) {
+                return has_capability('moodle/course:viewhiddenactivities', $cminfo->context, $user);
+            });
+        }
+
+        return $users;
     }
 
     /**

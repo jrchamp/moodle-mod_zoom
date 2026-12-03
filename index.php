@@ -166,7 +166,7 @@ foreach ($zooms as $z) {
 
         if ($available) {
             $buttonhtml = html_writer::tag('button', $strjoin, ['type' => 'submit', 'class' => 'btn btn-primary']);
-            $aurl = new moodle_url('/mod/zoom/loadmeeting.php', ['id' => $cm->id]);
+            $aurl = new moodle_url('/mod/zoom/loadmeeting.php', ['id' => $cm->id, 'sesskey' => sesskey()]);
             $buttonhtml .= html_writer::input_hidden_params($aurl);
             $row[4] = html_writer::tag('form', $buttonhtml, ['action' => $aurl->out_omit_querystring(), 'target' => '_blank']);
         } else {

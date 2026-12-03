@@ -230,7 +230,7 @@ if (!$showrecreate) {
 
         $buttonhtml = html_writer::tag('button', $btntext, ['type' => 'submit', 'class' => 'btn btn-primary']);
 
-        $aurl = new moodle_url('/mod/zoom/loadmeeting.php', ['id' => $cm->id]);
+        $aurl = new moodle_url('/mod/zoom/loadmeeting.php', ['id' => $cm->id, 'sesskey' => sesskey()]);
         $buttonhtml .= html_writer::input_hidden_params($aurl);
         $link = html_writer::tag('form', $buttonhtml, ['action' => $aurl->out_omit_querystring(), 'target' => '_blank']);
     } else {
@@ -384,7 +384,9 @@ if ($zoom->show_schedule) {
                 $alternativehostnonusers = zoom_get_nonusers_from_alternativehosts($alternativehosts);
 
                 // Create a comma-separated string of the existing Moodle users' fullnames.
-                $alternativehostusersstring = implode(', ', array_map('fullname', $alternativehostusers));
+                $alternativehostusersstring = implode(', ', array_map(function ($u) {
+                    return s(fullname($u));
+                }, $alternativehostusers));
 
                 // Create a comma-separated string of the non-Moodle users' mail addresses.
                 foreach ($alternativehostnonusers as &$ah) {

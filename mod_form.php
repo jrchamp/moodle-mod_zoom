@@ -1122,7 +1122,7 @@ class mod_zoom_mod_form extends moodleform_mod {
                 // Check if the listed alternative hosts are valid users on Zoom.
                 $alternativehosts = zoom_get_alternative_host_array_from_string($data['alternative_hosts']);
                 foreach ($alternativehosts as $alternativehost) {
-                    if (!(zoom_get_user($alternativehost))) {
+                    if (!(zoom_get_user($alternativehost, false))) {
                         $errors['alternative_hosts'] = get_string('zoomerr_alternativehostusernotfound', 'zoom', $alternativehost);
                         break;
                     }
@@ -1132,11 +1132,21 @@ class mod_zoom_mod_form extends moodleform_mod {
             } else if ($config->showalternativehosts == ZOOM_ALTERNATIVEHOSTS_PICKER) {
                 // Check if the picked alternative hosts are valid users on Zoom.
                 foreach ($data['alternative_hosts_picker'] as $alternativehost) {
-                    if (!(zoom_get_user($alternativehost))) {
+                    if (!(zoom_get_user($alternativehost, false))) {
                         $errors['alternative_hosts_picker'] =
                                 get_string('zoomerr_alternativehostusernotfound', 'zoom', $alternativehost);
                         break;
                     }
+                }
+            }
+        }
+
+        // Breakout room names are stored in a 32 character field.
+        if (!empty($data['rooms']) && is_array($data['rooms'])) {
+            foreach ($data['rooms'] as $roomname) {
+                if (core_text::strlen($roomname) > 32) {
+                    $errors['rooms'] = get_string('err_roomnametoolong', 'mod_zoom');
+                    break;
                 }
             }
         }
@@ -1150,8 +1160,7 @@ class mod_zoom_mod_form extends moodleform_mod {
                 $data['option_encryption_type'] !== ZOOM_ENCRYPTION_TYPE_E2EE
             ) {
                 // This will not happen unless the user tampered with the form.
-                // Because of this, we skip adding this string to the language pack.
-                $errors['option_encryption_type_group'] = 'The submitted encryption type is not valid.';
+                $errors['option_encryption_type_group'] = get_string('err_invalid_encryption_type', 'mod_zoom');
             }
         }
 

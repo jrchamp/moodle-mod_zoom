@@ -67,6 +67,12 @@ class get_meeting_reports extends scheduled_task {
     public $service = null;
 
     /**
+     * Optional course id to restrict processing to when invoked for a single course.
+     * @var int|null
+     */
+    public $courseid = null;
+
+    /**
      * Sort meetings by end time.
      * @param array $a One meeting/webinar object array to compare.
      * @param array $b Another meeting/webinar object array to compare.
@@ -86,8 +92,11 @@ class get_meeting_reports extends scheduled_task {
      * @param string $paramstart    If passed, will find meetings starting on given date. Format is YYYY-MM-DD.
      * @param string $paramend      If passed, will find meetings ending on given date. Format is YYYY-MM-DD.
      * @param array $hostuuids      If passed, will find only meetings for given array of host uuids.
+     * @param int|null $courseid    If passed, will skip meetings that are not in the given course.
      */
-    public function execute($paramstart = null, $paramend = null, $hostuuids = null) {
+    public function execute($paramstart = null, $paramend = null, $hostuuids = null, $courseid = null) {
+        $this->courseid = $courseid;
+
         try {
             $this->service = zoom_webservice();
         } catch (moodle_exception $exception) {
@@ -233,14 +242,6 @@ class get_meeting_reports extends scheduled_task {
         // Cleanup the name. For some reason # gets into the name instead of a comma.
         $participant->name = str_replace('#', ',', $participant->name);
 
-        // Extract the ID and name from the participant's name if it is in the format "(id)Name".
-        if (preg_match('/^\((\d+)\)(.+)$/', $participant->name, $matches)) {
-            $moodleuserid = $matches[1];
-            $name = trim($matches[2]);
-        } else {
-            $name = $participant->name;
-        }
-
         // Try to see if we successfully queried for this user and found a Moodle id before.
         if (!empty($participant->id)) {
             // Sometimes uuid is blank from Zoom.
@@ -267,6 +268,14 @@ class get_meeting_reports extends scheduled_task {
         if (empty($moodleuserid)) {
             if (!empty($participant->user_email) && ($moodleuserid = array_search(strtoupper($participant->user_email), $emails))) {
                 // Found email from list of enrolled users.
+                $name = $names[$moodleuserid];
+            } else if (
+                preg_match('/^\((\d+)\)\s*(.+)$/', $participant->name, $matches)
+                && isset($names[$matches[1]])
+                && $names[$matches[1]] === strtoupper(trim($matches[2]))
+            ) {
+                // The display name is self-chosen, so only trust its id when the name also matches.
+                $moodleuserid = (int) $matches[1];
                 $name = $names[$moodleuserid];
             } else if (!empty($participant->name) && ($moodleuserid = array_search(strtoupper($participant->name), $names))) {
                 // Found name from list of enrolled users.
@@ -531,6 +540,11 @@ class get_meeting_reports extends scheduled_task {
         // deleted, and we don't need reports for these.
         if (!($zoomrecord = $DB->get_record('zoom', ['meeting_id' => $meeting->meeting_id], '*', IGNORE_MULTIPLE))) {
             mtrace('Meeting does not exist locally; skipping');
+            return true;
+        }
+
+        if (!empty($this->courseid) && (int) $zoomrecord->course !== (int) $this->courseid) {
+            $this->debugmsg('Meeting is not in the requested course; skipping');
             return true;
         }
 
@@ -918,7 +932,7 @@ class get_meeting_reports extends scheduled_task {
             foreach ($notfound as $userid => $fullname) {
                 $params = ['item' => 'user', 'id' => $courseid, 'userid' => $userid];
                 $url = new moodle_url('/grade/report/singleview/index.php', $params);
-                $userurl = html_writer::link($url, $fullname . ' (' . $userid . ')');
+                $userurl = html_writer::link($url, s($fullname) . ' (' . $userid . ')');
                 $a->notfound .= '<br> ' . $userurl;
             }
         }
@@ -928,7 +942,7 @@ class get_meeting_reports extends scheduled_task {
             $a->notenrolled = get_string('grading_notenrolled', 'mod_zoom');
             foreach ($notenrolled as $userid => $fullname) {
                 $userurl = new moodle_url('/user/profile.php', ['id' => $userid]);
-                $profile = html_writer::link($userurl, $fullname);
+                $profile = html_writer::link($userurl, s($fullname));
                 $a->notenrolled .= '<br>' . $profile;
             }
         }
@@ -1044,7 +1058,7 @@ class get_meeting_reports extends scheduled_task {
         $userids = [];
         foreach ($events as $event) {
             if (
-                $event->other['meetingid'] === $zoomrecord->meeting_id &&
+                (int) $event->other['meetingid'] === (int) $zoomrecord->meeting_id &&
                 !in_array($event->userid, $userids, true)
             ) {
                 $userids[] = $event->userid;

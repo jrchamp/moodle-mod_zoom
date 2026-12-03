@@ -74,6 +74,24 @@ class join_meeting_button_clicked extends \core\event\base {
     }
 
     /**
+     * Returns the mapping for the object id when restoring logs.
+     *
+     * @return array
+     */
+    public static function get_objectid_mapping() {
+        return ['db' => 'zoom', 'restore' => 'zoom'];
+    }
+
+    /**
+     * Returns the mapping for the other fields when restoring logs.
+     *
+     * @return array
+     */
+    public static function get_other_mapping() {
+        return ['cmid' => ['db' => 'course_modules', 'restore' => 'course_module']];
+    }
+
+    /**
      * Returns URL to meeting view page.
      *
      * @return moodle_url
