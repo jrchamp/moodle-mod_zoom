@@ -36,7 +36,7 @@
  * @return bool
  */
 function xmldb_zoom_upgrade($oldversion) {
-    global $DB;
+    global $CFG, $DB;
 
     $dbman = $DB->get_manager(); // Loads ddl manager and xmldb classes.
     $table = new xmldb_table('zoom');
@@ -1022,6 +1022,23 @@ function xmldb_zoom_upgrade($oldversion) {
 
         // Zoom savepoint reached.
         upgrade_mod_savepoint(true, 2025050900, 'zoom');
+    }
+
+    if ($oldversion < 2026120400) {
+        // Normalise stored alternative host lists.
+        require_once($CFG->dirroot . '/mod/zoom/locallib.php');
+
+        $zoomrecords = $DB->get_recordset_select('zoom', "alternative_hosts IS NOT NULL AND alternative_hosts <> ''");
+        foreach ($zoomrecords as $zoomrecord) {
+            $normalised = zoom_normalise_alternative_hosts($zoomrecord->alternative_hosts);
+            if ($normalised !== $zoomrecord->alternative_hosts) {
+                $DB->set_field('zoom', 'alternative_hosts', $normalised, ['id' => $zoomrecord->id]);
+            }
+        }
+        $zoomrecords->close();
+
+        // Zoom savepoint reached.
+        upgrade_mod_savepoint(true, 2026120400, 'zoom');
     }
 
     return true;

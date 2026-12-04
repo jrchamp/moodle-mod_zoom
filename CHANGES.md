@@ -1,5 +1,25 @@
 ### Releases ###
 
+#### v5.5.3 ####
+
+- Code quality: Use `core_external` class names with compatibility aliases for older Moodle #673 (thanks @hamzakhalem, @jrchamp, @smbader)
+- Improvements based on MDL Shield reviews #737, #738 (thanks @mdlshield, @jrchamp)
+    - Code quality: Rely on Moodle autoloading instead of explicit class includes
+    - Security: Duration grading only auto-accepts verified matches; name-based matches require manual approval
+    - Privacy: Participant emails only show when permitted by `showuseridentity` and `moodle/site:viewuseridentity`
+    - Privacy: Alternative-host emails are included in the Privacy API
+    - Bugfix: Validate the `schedule_for` user before creating a Zoom meeting
+    - Bugfix: Guard against `zoom_get_user()` returning false
+    - Bugfix: Restore links to the Zoom index page correctly use the course mapping
+    - Bugfix: Teachers can open hidden recordings from the recordings page
+    - Bugfix: Scheduled tasks no longer load whole tables into memory; recordings are processed per meeting
+    - Performance: Cache meeting existence checks, registrants and invitations; add a cURL timeout
+    - Hardening: Escape Zoom error text on the admin connection status banner
+    - Hardening: Additional restore, iCal visibility, join-link sesskey and recreation-guard fixes
+    - Hardening: Treat Zoom's `Retry-After` as a hard limit and avoid long web-request waits
+        - New string `mod_zoom/zoomerr_ratelimit`
+    - New cache definitions for meeting existence, registrants, invitations and Zoom user lookups
+
 #### v5.5.2 ####
 
 - Bugfix: TypeError when editing activities with breakout rooms #724 (thanks @ks19rl, @jrchamp)
