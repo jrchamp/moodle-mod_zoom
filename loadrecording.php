@@ -41,14 +41,13 @@ $PAGE->set_context($context);
 
 require_capability('mod/zoom:view', $context);
 
-// Only show recording that is visble and valid.
+// Only show recording that is visible, unless the user can manage the activity.
 $params = [
     'id' => $recordingid,
-    'showrecording' => 1,
     'zoomid' => $zoom->id,
 ];
 $rec = $DB->get_record('zoom_meeting_recordings', $params);
-if (empty($rec)) {
+if (empty($rec) || (empty($rec->showrecording) && !has_capability('mod/zoom:addinstance', $context))) {
     throw new moodle_exception('recordingnotfound', 'mod_zoom');
 }
 

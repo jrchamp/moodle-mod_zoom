@@ -38,6 +38,10 @@ global $DB;
 $context = context_module::instance($cm->id);
 require_capability('mod/zoom:addinstance', $context);
 
+// Only show email addresses when the user is allowed to see them.
+$identityfields = zoom_get_identity_fields($context);
+$showemail = in_array('email', $identityfields, true);
+
 $uuid = required_param('uuid', PARAM_RAW);
 $export = optional_param('export', null, PARAM_ALPHA);
 
@@ -91,11 +95,15 @@ if (!empty($export)) {
     $table->head = [
         get_string('idnumber'),
         get_string('name'),
-        get_string('email'),
+    ];
+    if ($showemail) {
+        $table->head[] = get_string('email');
+    }
+    $table->head = array_merge($table->head, [
         get_string('jointime', 'mod_zoom'),
         get_string('leavetime', 'mod_zoom'),
         get_string('duration', 'mod_zoom'),
-    ];
+    ]);
 } else {
     $table->head = [
         get_string('idnumber'),
@@ -126,10 +134,12 @@ foreach ($participants as $p) {
     // Name/email.
     $name = $p->name;
     $email = '';
-    if (!empty($moodleuser->email)) {
-        $email = $moodleuser->email;
-    } else if (!empty($p->user_email)) {
-        $email = $p->user_email;
+    if ($showemail) {
+        if (!empty($moodleuser->email)) {
+            $email = $moodleuser->email;
+        } else if (!empty($p->user_email)) {
+            $email = $p->user_email;
+        }
     }
 
     // Put email in separate column if we are exporting to Excel.
@@ -137,8 +147,10 @@ foreach ($participants as $p) {
         $row = [
             $idnumber,
             $name,
-            $email,
         ];
+        if ($showemail) {
+            $row[] = $email;
+        }
     } else {
         $safename = format_string($name, true, ['context' => $context]);
         if (!empty($email)) {

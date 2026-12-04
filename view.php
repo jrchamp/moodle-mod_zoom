@@ -77,11 +77,9 @@ if ($zoom->exists_on_zoom == ZOOM_MEETING_EXPIRED) {
     $showrecreate = true;
 } else {
     try {
-        zoom_webservice()->get_meeting_webinar_info($zoom->meeting_id, $zoom->webinar);
-    } catch (\mod_zoom\webservice_exception $error) {
-        $showrecreate = zoom_is_meeting_gone_error($error);
+        if (!zoom_meeting_exists_on_zoom($zoom)) {
+            $showrecreate = true;
 
-        if ($showrecreate) {
             // Mark meeting as expired.
             $updatedata = new stdClass();
             $updatedata->id = $zoom->id;
