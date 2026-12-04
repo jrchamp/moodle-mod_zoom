@@ -105,7 +105,7 @@ class update_meetings extends scheduled_task {
         mtrace('Starting to process existing Zoom meeting activities ...');
 
         // Check all meetings, in case they were deleted/changed on Zoom.
-        $zoomstoupdate = $DB->get_records('zoom', ['exists_on_zoom' => ZOOM_MEETING_EXISTS]);
+        $zoomstoupdate = $DB->get_recordset('zoom', ['exists_on_zoom' => ZOOM_MEETING_EXISTS]);
         $courseidstoupdate = [];
         $calendarfields = ['intro', 'introformat', 'start_time', 'duration', 'recurring'];
 
@@ -203,6 +203,7 @@ class update_meetings extends scheduled_task {
                 zoom_sync_meeting_tracking_fields($zoom->id, $response->tracking_fields ?? []);
             }
         }
+        $zoomstoupdate->close();
 
         // Show trace message.
         mtrace('Finished to process existing Zoom meetings');

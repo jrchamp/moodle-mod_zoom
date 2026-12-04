@@ -27,10 +27,6 @@
 
 namespace mod_zoom;
 
-defined('MOODLE_INTERNAL') || die;
-
-require_once("$CFG->libdir/externallib.php");
-
 use context_module;
 use core_external\external_api;
 use core_external\external_function_parameters;
@@ -38,6 +34,27 @@ use core_external\external_single_structure;
 use core_external\external_value;
 use core_external\external_warnings;
 use invalid_response_exception;
+
+defined('MOODLE_INTERNAL') || die;
+
+// Provide the core_external namespace on Moodle versions before 4.2.
+if (!class_exists(\core_external\external_api::class)) {
+    require_once("$CFG->libdir/externallib.php");
+
+    $externalclasses = [
+        \external_api::class => \core_external\external_api::class,
+        \external_description::class => \core_external\external_description::class,
+        \external_function_parameters::class => \core_external\external_function_parameters::class,
+        \external_single_structure::class => \core_external\external_single_structure::class,
+        \external_value::class => \core_external\external_value::class,
+        \external_warnings::class => \core_external\external_warnings::class,
+    ];
+    foreach ($externalclasses as $oldclass => $newclass) {
+        if (!class_exists($newclass, false)) {
+            class_alias($oldclass, $newclass);
+        }
+    }
+}
 
 /**
  * Zoom external functions

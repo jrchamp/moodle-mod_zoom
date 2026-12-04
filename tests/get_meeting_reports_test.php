@@ -142,10 +142,10 @@ final class get_meeting_reports_test extends advanced_testcase {
         // Change Zoom data and now user should be found.
         $this->zoomdata->name = strtoupper(fullname($user));
         $participant = $this->meetingtask->format_participant($this->zoomdata, 1, $names, $emails);
-        $this->assertEquals($user->id, $participant['userid']);
-        $this->assertEquals($names[$participant['userid']], $participant['name']);
-        // Email should match what Zoom gives us.
-        $this->assertEquals($this->zoomdata->user_email, $participant['user_email']);
+        $this->assertNull($participant['userid']);
+        $this->assertEquals($names[$user->id], $participant['name']);
+        // Zoom gave no email, and there is no trusted user match.
+        $this->assertNull($participant['user_email']);
 
         // 4) Try to match view via enrolled email.
 
@@ -184,6 +184,51 @@ final class get_meeting_reports_test extends advanced_testcase {
         $this->assertEquals($participant['name'], $newparticipant['name']);
         // Email should match what Zoom gives us.
         $this->assertEquals($this->zoomdata->user_email, $newparticipant['user_email']);
+    }
+
+    /**
+     * Make sure legacy name-based UUID matches are not trusted when the email differs.
+     */
+    public function test_format_participant_legacy_uuid_email_mismatch(): void {
+        global $DB;
+
+        $victim = $this->getDataGenerator()->create_user(['email' => 'victim@example.com']);
+        $attacker = $this->getDataGenerator()->create_user(['email' => 'attacker@example.com']);
+        $course = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->enrol_user($victim->id, $course->id);
+        $this->getDataGenerator()->enrol_user($attacker->id, $course->id);
+        [$names, $emails] = $this->meetingtask->get_enrollments($course->id);
+
+        // A legacy row where the victim's Moodle id was stored from a display-name match.
+        $DB->insert_record('zoom_meeting_participants', (object) [
+            'uuid' => 'stable-uuid',
+            'userid' => $victim->id,
+            'name' => strtoupper(fullname($victim)),
+            'user_email' => $victim->email,
+            'zoomuserid' => 123,
+            'detailsid' => 1,
+            'join_time' => 0,
+            'leave_time' => 0,
+            'duration' => 0,
+        ]);
+
+        // The attacker reuses the UUID but is signed in with their own email.
+        $participant = (object) [
+            'id' => 'stable-uuid',
+            'user_id' => 456,
+            'name' => strtoupper(fullname($victim)),
+            'user_email' => $attacker->email,
+            'join_time' => '2023-05-01T15:00:00Z',
+            'leave_time' => '2023-05-01T15:30:00Z',
+            'duration' => 30 * 60,
+        ];
+        $formatted = $this->meetingtask->format_participant($participant, 1, $names, $emails);
+        $this->assertEquals($attacker->id, $formatted['userid']);
+
+        // Without an email, the legacy UUID match must not grant the victim's identity.
+        $participant->user_email = '';
+        $formatted = $this->meetingtask->format_participant($participant, 1, $names, $emails);
+        $this->assertNull($formatted['userid']);
     }
 
     /**
@@ -251,18 +296,21 @@ final class get_meeting_reports_test extends advanced_testcase {
         $users[0]->firstname = 'LORETO';
         $this->zoomdata->name = fullname($users[0]);
         $participant = $this->meetingtask->format_participant($this->zoomdata, 1, $names, $emails);
-        $this->assertEquals($users[0]->id, $participant['userid']);
+        $this->assertNull($participant['userid']);
+        $this->assertEquals($names[$users[0]->id], $participant['name']);
 
         // 2) Make sure that name matches even if there are no spaces.
         $users[1]->firstname = str_replace(' ', '', $users[1]->firstname);
         $this->zoomdata->name = fullname($users[1]);
         $participant = $this->meetingtask->format_participant($this->zoomdata, 1, $names, $emails);
-        $this->assertEquals($users[1]->id, $participant['userid']);
+        $this->assertNull($participant['userid']);
+        $this->assertEquals($names[$users[1]->id], $participant['name']);
 
         // 3) Make sure that name matches even if we have different ordering.
         $this->zoomdata->name = 'MUTTON, RADOVAN BRIANNA';
         $participant = $this->meetingtask->format_participant($this->zoomdata, 1, $names, $emails);
-        $this->assertEquals($users[3]->id, $participant['userid']);
+        $this->assertNull($participant['userid']);
+        $this->assertEquals($names[$users[3]->id], $participant['name']);
 
         // 4) Make sure we do not match users if just last name is the same.
         $users[2]->firstname = 'JOSH';
@@ -345,7 +393,7 @@ final class get_meeting_reports_test extends advanced_testcase {
 
         // Run task process_meeting_reports() and should insert participants.
         $this->meetingtask->service = $mockwwebservice;
-        $meeting = $this->meetingtask->normalize_meeting($meeting);
+        $meeting = $this->meetingtask->normalise_meeting($meeting);
         $this->assertTrue($this->meetingtask->process_meeting_reports($meeting));
 
         // Make sure that only one details is added and two participants.
@@ -369,10 +417,10 @@ final class get_meeting_reports_test extends advanced_testcase {
     }
 
     /**
-     * Tests that normalize_meeting() can handle different meeting records from
+     * Tests that normalise_meeting() can handle different meeting records from
      * Dashboard API versus the Report API.
      */
-    public function test_normalize_meeting(): void {
+    public function test_normalise_meeting(): void {
         $dashboardmeeting = [
             'uuid' => 'sfsdfsdfc6122222d',
             'id' => 1000000,
@@ -392,7 +440,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'has_recording' => false,
             'has_sip' => false,
         ];
-        $meeting = $this->meetingtask->normalize_meeting((object) $dashboardmeeting);
+        $meeting = $this->meetingtask->normalise_meeting((object) $dashboardmeeting);
 
         $this->assertEquals($dashboardmeeting['uuid'], $meeting->uuid);
         $this->assertFalse(isset($meeting->id));
@@ -406,7 +454,7 @@ final class get_meeting_reports_test extends advanced_testcase {
 
         // Try duration under an hour.
         $dashboardmeeting['duration'] = '10:01';
-        $meeting = $this->meetingtask->normalize_meeting((object) $dashboardmeeting);
+        $meeting = $this->meetingtask->normalise_meeting((object) $dashboardmeeting);
         $this->assertEquals($meeting->duration, 10 * 60 + 1);
 
         $reportmeeting = [
@@ -423,7 +471,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'participants_count' => 4,
         ];
 
-        $meeting = $this->meetingtask->normalize_meeting((object) $reportmeeting);
+        $meeting = $this->meetingtask->normalise_meeting((object) $reportmeeting);
 
         $this->assertEquals($reportmeeting['uuid'], $meeting->uuid);
         $this->assertFalse(isset($meeting->id));
@@ -487,8 +535,8 @@ final class get_meeting_reports_test extends advanced_testcase {
         $instance = $generator->create_instance($params);
         $id = $instance->id;
         $cmid = $instance->cmid;
-        // Normalize the meeting.
-        $meeting = $this->meetingtask->normalize_meeting($meeting);
+        // Normalise the meeting.
+        $meeting = $this->meetingtask->normalise_meeting($meeting);
         $meeting->zoomid = $id;
 
         $detailsid = $DB->insert_record('zoom_meeting_details', $meeting);
@@ -533,7 +581,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => 32132165,
             'user_id' => 4456,
             'name' => 'Oitaa Arytis',
-            'user_email' => '',
+            'user_email' => $users[0]->email,
             'join_time' => '2023-05-01T15:05:00Z',
             'leave_time' => '2023-05-01T15:35:00Z',
             'duration' => 30 * 60,
@@ -543,7 +591,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => 32132165,
             'user_id' => 4456,
             'name' => 'Oitaa Arytis',
-            'user_email' => '',
+            'user_email' => $users[0]->email,
             'join_time' => '2023-05-01T15:30:00Z',
             'leave_time' => '2023-05-01T15:40:00Z',
             'duration' => 10 * 60,
@@ -561,7 +609,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => '',
             'user_id' => 1234,
             'name' => 'Chouxuong Khah',
-            'user_email' => '',
+            'user_email' => $users[1]->email,
             'join_time' => '2023-05-01T15:00:00Z',
             'leave_time' => '2023-05-01T16:00:00Z',
             'duration' => 60 * 60,
@@ -571,7 +619,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => '',
             'user_id' => 1234,
             'name' => 'Chouxuong Khah',
-            'user_email' => '',
+            'user_email' => $users[1]->email,
             'join_time' => '2023-05-01T15:30:00Z',
             'leave_time' => '2023-05-01T16:00:00Z',
             'duration' => 30 * 60,
@@ -589,7 +637,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => '',
             'user_id' => 564312,
             'name' => 'Spialdiouniem Basem',
-            'user_email' => '',
+            'user_email' => $users[2]->email,
             'join_time' => '2023-05-01T15:10:00Z',
             'leave_time' => '2023-05-01T16:00:00Z',
             'duration' => 50 * 60,
@@ -599,7 +647,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => '',
             'user_id' => 564312,
             'name' => 'Spialdiouniem Basem',
-            'user_email' => '',
+            'user_email' => $users[2]->email,
             'join_time' => '2023-05-01T16:30:00Z',
             'leave_time' => '2023-05-01T16:40:00Z',
             'duration' => 10 * 60,
@@ -618,7 +666,7 @@ final class get_meeting_reports_test extends advanced_testcase {
             'id' => '',
             'user_id' => 789453,
             'name' => 'Padhzinnuj Nibba',
-            'user_email' => '',
+            'user_email' => $users[3]->email,
             'join_time' => '2023-05-01T15:30:00Z',
             'leave_time' => '2023-05-01T17:00:00Z',
             'duration' => 90 * 60,

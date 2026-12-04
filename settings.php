@@ -50,7 +50,7 @@ if ($hassiteconfig && $ADMIN->fulltree) {
         $settings->add(new admin_setting_heading(
             'zoom/connectionstatus',
             $OUTPUT->notification(
-                get_string('connectionstatus', 'mod_zoom') . ': ' . get_string($status, 'mod_zoom') . $errormessage,
+                get_string('connectionstatus', 'mod_zoom') . ': ' . get_string($status, 'mod_zoom') . s($errormessage),
                 $notifyclass,
                 false
             ),

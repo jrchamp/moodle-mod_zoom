@@ -38,6 +38,8 @@ use core_privacy\local\request\plugin\provider as request_plugin_provider;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use moodle_exception;
+use stdClass;
 
 /**
  * Ad hoc task that performs the actions for approved data privacy requests.
@@ -81,6 +83,12 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
             'privacy:metadata:zoom_breakout_participants'
         );
 
+        $coll->add_database_table(
+            'zoom',
+            ['alternative_hosts' => 'privacy:metadata:zoom:alternative_hosts'],
+            'privacy:metadata:zoom_table'
+        );
+
         // Personal data is transmitted to the external Zoom service.
         $coll->add_external_location_link('zoom', [
             'email' => 'privacy:metadata:zoom:email',
@@ -99,6 +107,8 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
      * @return  contextlist   $contextlist  The list of contexts used in this plugin.
      */
     public static function get_contexts_for_userid(int $userid): contextlist {
+        global $DB;
+
         // Query the database for context IDs give a specific user ID and return these to the user.
 
         $contextlist = new contextlist();
@@ -112,35 +122,53 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
         // Meeting participants.
         $sql = 'SELECT c.id
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_details} zmd ON zmd.zoomid = z.id
-            INNER JOIN {zoom_meeting_participants} zmp ON zmp.detailsid = zmd.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_details} zmd ON zmd.zoomid = z.id
+                  JOIN {zoom_meeting_participants} zmp ON zmp.detailsid = zmd.id
                  WHERE zmp.userid = :userid';
         $contextlist->add_from_sql($sql, $params);
 
         // Recording views.
         $sql = 'SELECT c.id
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_recordings} zmr ON zmr.zoomid = z.id
-            INNER JOIN {zoom_meeting_recordings_view} zmrv ON zmrv.recordingsid = zmr.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_recordings} zmr ON zmr.zoomid = z.id
+                  JOIN {zoom_meeting_recordings_view} zmrv ON zmrv.recordingsid = zmr.id
                  WHERE zmrv.userid = :userid';
         $contextlist->add_from_sql($sql, $params);
 
         // Breakout room participants.
         $sql = 'SELECT c.id
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_breakout_rooms} zmbr ON zmbr.zoomid = z.id
-            INNER JOIN {zoom_breakout_participants} zbp ON zbp.breakoutroomid = zmbr.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_breakout_rooms} zmbr ON zmbr.zoomid = z.id
+                  JOIN {zoom_breakout_participants} zbp ON zbp.breakoutroomid = zmbr.id
                  WHERE zbp.userid = :userid';
         $contextlist->add_from_sql($sql, $params);
+
+        // Alternative hosts.
+        if ($user = $DB->get_record('user', ['id' => $userid], 'id, email')) {
+            if (!empty($user->email)) {
+                $sql = 'SELECT c.id
+                          FROM {context} c
+                          JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                          JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                          JOIN {zoom} z ON z.id = cm.instance
+                         WHERE ' . $DB->sql_like('z.alternative_hosts', ':alternativehost', false);
+                $params = [
+                    'modname' => 'zoom',
+                    'contextlevel' => CONTEXT_MODULE,
+                    'alternativehost' => '%' . $DB->sql_like_escape(strtolower($user->email)) . '%',
+                ];
+                $contextlist->add_from_sql($sql, $params);
+            }
+        }
 
         return $contextlist;
     }
@@ -151,6 +179,8 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
      * @param   userlist    $userlist   The userlist containing the list of users who have data in this context/plugin combination.
      */
     public static function get_users_in_context(userlist $userlist) {
+        global $DB;
+
         $context = $userlist->get_context();
 
         if (!($context instanceof context_module)) {
@@ -191,6 +221,21 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
                  WHERE cm.id = :instanceid";
 
         $userlist->add_from_sql('userid', $sql, $params);
+
+        $sql = "SELECT z.alternative_hosts
+                  FROM {zoom} z
+                  JOIN {modules} m ON m.name = :modulename
+                  JOIN {course_modules} cm ON z.id = cm.instance AND m.id = cm.module
+                 WHERE cm.id = :instanceid";
+        $alternativehosts = $DB->get_field_sql($sql, $params);
+        if (!empty($alternativehosts)) {
+            $emails = self::get_alternative_host_emails($alternativehosts);
+            if (!empty($emails)) {
+                [$insql, $inparams] = $DB->get_in_or_equal($emails, SQL_PARAMS_NAMED);
+                $users = $DB->get_records_select('user', "LOWER(email) $insql", $inparams, '', 'id');
+                $userlist->add_users(array_keys($users));
+            }
+        }
     }
 
     /**
@@ -219,11 +264,11 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
                        zmp.duration,
                        cm.id AS cmid
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_details} zmd ON zmd.zoomid = z.id
-            INNER JOIN {zoom_meeting_participants} zmp ON zmp.detailsid = zmd.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_details} zmd ON zmd.zoomid = z.id
+                  JOIN {zoom_meeting_participants} zmp ON zmp.detailsid = zmd.id
                  WHERE c.id $contextsql
                        AND zmp.userid = :userid
               ORDER BY cm.id ASC
@@ -262,11 +307,11 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
                        zmrv.timemodified,
                        cm.id AS cmid
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_recordings} zmr ON zmr.zoomid = z.id
-            INNER JOIN {zoom_meeting_recordings_view} zmrv ON zmrv.recordingsid = zmr.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_recordings} zmr ON zmr.zoomid = z.id
+                  JOIN {zoom_meeting_recordings_view} zmrv ON zmrv.recordingsid = zmr.id
                  WHERE c.id $contextsql
                        AND zmrv.userid = :userid
               ORDER BY cm.id ASC
@@ -300,11 +345,11 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
                        zmbr.name AS breakoutroomname,
                        cm.id AS cmid
                   FROM {context} c
-            INNER JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
-            INNER JOIN {modules} m ON m.id = cm.module AND m.name = :modname
-            INNER JOIN {zoom} z ON z.id = cm.instance
-            INNER JOIN {zoom_meeting_breakout_rooms} zmbr ON zmbr.zoomid = z.id
-            INNER JOIN {zoom_breakout_participants} zbp ON zbp.breakoutroomid = zmbr.id
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {zoom} z ON z.id = cm.instance
+                  JOIN {zoom_meeting_breakout_rooms} zmbr ON zmbr.zoomid = z.id
+                  JOIN {zoom_breakout_participants} zbp ON zbp.breakoutroomid = zmbr.id
                  WHERE c.id $contextsql
                        AND zbp.userid = :userid
               ORDER BY cm.id ASC
@@ -332,6 +377,44 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
             $contextdata = (object) array_merge((array) $contextdata, $instancedata);
             writer::with_context($context)->export_data([get_string('breakoutrooms', 'mod_zoom')], $contextdata);
         }
+
+        // Alternative hosts.
+        if (!empty($user->email)) {
+            $sql = "SELECT z.id,
+                           z.name,
+                           z.alternative_hosts,
+                           cm.id AS cmid
+                      FROM {context} c
+                      JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                      JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                      JOIN {zoom} z ON z.id = cm.instance
+                     WHERE c.id $contextsql
+                       AND " . $DB->sql_like('z.alternative_hosts', ':alternativehost', false);
+
+            $params = [
+                'modname' => 'zoom',
+                'contextlevel' => CONTEXT_MODULE,
+                'alternativehost' => '%' . $DB->sql_like_escape(strtolower($user->email)) . '%',
+            ] + $contextparams;
+
+            $alternativehostinstances = $DB->get_recordset_sql($sql, $params);
+            foreach ($alternativehostinstances as $alternativehostinstance) {
+                $hosts = self::get_alternative_host_emails($alternativehostinstance->alternative_hosts);
+                if (!in_array(strtolower($user->email), $hosts, true)) {
+                    continue;
+                }
+
+                $context = context_module::instance($alternativehostinstance->cmid);
+                $contextdata = helper::get_context_data($context, $user);
+                $instancedata = [
+                    'activity_name' => $alternativehostinstance->name,
+                    'alternative_host_email' => $user->email,
+                ];
+                $contextdata = (object) array_merge((array) $contextdata, $instancedata);
+                writer::with_context($context)->export_data([get_string('alternative_hosts', 'mod_zoom')], $contextdata);
+            }
+            $alternativehostinstances->close();
+        }
     }
 
     /**
@@ -348,6 +431,13 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
 
         // We delete each participant entry manually because deletes do not cascade.
         if ($cm = get_coursemodule_from_id('zoom', $context->instanceid)) {
+            if ($zoom = $DB->get_record('zoom', ['id' => $cm->instance])) {
+                if ((string) $zoom->alternative_hosts !== '') {
+                    self::update_alternative_hosts_on_zoom($zoom, '');
+                    $DB->set_field('zoom', 'alternative_hosts', '', ['id' => $cm->instance]);
+                }
+            }
+
             $meetingdetails = $DB->get_records('zoom_meeting_details', ['zoomid' => $cm->instance]);
             foreach ($meetingdetails as $meetingdetail) {
                 $DB->delete_records('zoom_meeting_participants', ['detailsid' => $meetingdetail->id]);
@@ -391,6 +481,15 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
             }
 
             if ($cm = get_coursemodule_from_id('zoom', $context->instanceid)) {
+                if ($zoom = $DB->get_record('zoom', ['id' => $cm->instance])) {
+                    $originalalternativehosts = (string) $zoom->alternative_hosts;
+                    $alternativehosts = self::remove_alternative_host_email($originalalternativehosts, $user->email);
+                    if ($alternativehosts !== $originalalternativehosts) {
+                        self::update_alternative_hosts_on_zoom($zoom, $alternativehosts);
+                        $DB->set_field('zoom', 'alternative_hosts', $alternativehosts, ['id' => $cm->instance]);
+                    }
+                }
+
                 $meetingdetails = $DB->get_records('zoom_meeting_details', ['zoomid' => $cm->instance]);
                 foreach ($meetingdetails as $meetingdetail) {
                     $DB->delete_records('zoom_meeting_participants', ['detailsid' => $meetingdetail->id, 'userid' => $user->id]);
@@ -427,6 +526,22 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
         [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
         $params = array_merge($inparams, ['contextid' => $context->id, 'modlevel' => CONTEXT_MODULE]);
 
+        // Remove these users from the alternative hosts list.
+        if ($cm = get_coursemodule_from_id('zoom', $context->instanceid)) {
+            if ($zoom = $DB->get_record('zoom', ['id' => $cm->instance])) {
+                $originalalternativehosts = (string) $zoom->alternative_hosts;
+                $alternativehosts = $originalalternativehosts;
+                $users = $DB->get_records_list('user', 'id', $userids, '', 'id, email');
+                foreach ($users as $user) {
+                    $alternativehosts = self::remove_alternative_host_email($alternativehosts, $user->email);
+                }
+                if ($alternativehosts !== $originalalternativehosts) {
+                    self::update_alternative_hosts_on_zoom($zoom, $alternativehosts);
+                    $DB->set_field('zoom', 'alternative_hosts', $alternativehosts, ['id' => $cm->instance]);
+                }
+            }
+        }
+
         $sql = "SELECT zmd.id
                   FROM {zoom_meeting_details} zmd
                   JOIN {zoom} z ON zmd.zoomid = z.id
@@ -456,5 +571,59 @@ class provider implements core_userlist_provider, metadata_provider, request_plu
                  WHERE ctx.id = :contextid";
 
         $DB->delete_records_select('zoom_breakout_participants', "userid $insql AND breakoutroomid IN ($sql)", $params);
+    }
+
+    /**
+     * Update the alternative hosts on Zoom when the local list changes.
+     *
+     * @param stdClass $zoom The Zoom activity record.
+     * @param string $alternativehosts The new alternative hosts list.
+     */
+    private static function update_alternative_hosts_on_zoom(stdClass $zoom, string $alternativehosts): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/zoom/locallib.php');
+
+        if (empty($zoom->meeting_id) || (int) $zoom->exists_on_zoom !== ZOOM_MEETING_EXISTS) {
+            return;
+        }
+
+        // If this fails, the local erasure still proceeds. A later update_meetings
+        // sync may restore the value from Zoom.
+        try {
+            zoom_webservice()->update_meeting_alternative_hosts($zoom, $alternativehosts);
+        } catch (moodle_exception $e) {
+            debugging('Unable to update alternative hosts on Zoom: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+    }
+
+    /**
+     * Remove an email address from a comma-separated alternative hosts list.
+     *
+     * @param string $alternativehosts The stored alternative hosts list.
+     * @param string $email The email address to remove.
+     * @return string The updated alternative hosts list.
+     */
+    private static function remove_alternative_host_email(string $alternativehosts, string $email): string {
+        $email = strtolower(trim($email));
+        $hosts = self::get_alternative_host_emails($alternativehosts);
+        $hosts = array_filter($hosts, function ($host) use ($email) {
+            return $host !== $email;
+        });
+
+        return implode(',', $hosts);
+    }
+
+    /**
+     * Get the email addresses from a stored alternative hosts list.
+     *
+     * @param string $alternativehosts The stored alternative hosts list.
+     * @return string[] The email addresses in the list.
+     */
+    private static function get_alternative_host_emails(string $alternativehosts): array {
+        global $CFG;
+
+        require_once($CFG->dirroot . '/mod/zoom/locallib.php');
+
+        return zoom_get_alternative_host_array_from_string($alternativehosts);
     }
 }
