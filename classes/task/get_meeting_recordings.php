@@ -96,7 +96,7 @@ class get_meeting_recordings extends scheduled_task {
 
         mtrace('Finding meeting recordings for this account...');
 
-        $localmeetings = zoom_get_all_meeting_records();
+        $localmeetings = $DB->get_recordset('zoom', ['exists_on_zoom' => ZOOM_MEETING_EXISTS]);
 
         $now = time();
         $from = gmdate('Y-m-d', strtotime('-1 day', $now));
@@ -110,6 +110,7 @@ class get_meeting_recordings extends scheduled_task {
                 $hostmeetings[$zoom->host_id][$zoom->meeting_id] = $zoom;
             }
         }
+        $localmeetings->close();
 
         if (empty($hostmeetings)) {
             mtrace('No meetings need to be processed.');
@@ -117,7 +118,19 @@ class get_meeting_recordings extends scheduled_task {
         }
 
         $meetingpasscodes = [];
-        $localrecordings = zoom_get_meeting_recordings_grouped();
+        $zoomids = [];
+        foreach ($hostmeetings as $meetings) {
+            foreach ($meetings as $zoom) {
+                $zoomids[$zoom->id] = $zoom->id;
+            }
+        }
+        $localrecordings = [];
+        if (!empty($zoomids)) {
+            $records = $DB->get_records_list('zoom_meeting_recordings', 'zoomid', $zoomids, 'recordingstart ASC');
+            foreach ($records as $recording) {
+                $localrecordings[$recording->meetinguuid][$recording->zoomrecordingid] = $recording;
+            }
+        }
 
         foreach ($hostmeetings as $hostid => $meetings) {
             // Fetch all recordings for this user.
