@@ -69,8 +69,19 @@ class mobile {
         // Get audio option string.
         $optionaudio = get_string('audio_' . $zoom->option_audio, 'mod_zoom');
 
+        // Only pass the fields the mobile template needs.
+        $zoomdata = (object) [
+            'intro' => format_module_intro('zoom', $zoom, $cm->id),
+            'password' => !empty($zoom->password),
+            'recurring' => $zoom->recurring,
+            'webinar' => $zoom->webinar,
+            'option_jbh' => $zoom->option_jbh,
+            'option_host_video' => $zoom->option_host_video,
+            'option_participants_video' => $zoom->option_participants_video,
+        ];
+
         $data = [
-            'zoom' => $zoom,
+            'zoom' => $zoomdata,
             'available' => $zoomstate['available'],
             'status' => $zoomstate['status'],
             'start_time' => $starttime,

@@ -247,12 +247,14 @@ final class mod_zoom_invitation_test extends advanced_testcase {
             $this->get_mock_invitation_message_scheduledmeeting()
         ))->get_display_string($zoom->cmid, $user->id);
         $this->assertDebuggingCalled('Error in regex for zoom invitation element: "joinurl" with pattern: "~".');
+        $this->assertNull($message);
     }
 
     /**
      * Test debug message if no match is found using regex pattern for an element.
      */
     public function test_display_message_when_a_regex_pattern_is_finds_no_match(): void {
+        global $PAGE;
         $this->resetAfterTest();
         $this->setAdminUser();
         set_config('invitation_joinurl', '/nomatch/mi', 'zoom');
@@ -262,10 +264,30 @@ final class mod_zoom_invitation_test extends advanced_testcase {
         $zoom = $this->getDataGenerator()->create_module('zoom', ['course' => $course]);
         assign_capability('mod/zoom:viewdialin', CAP_ALLOW, $role, context_system::instance());
         role_assign($role, $user->id, context_course::instance($course->id));
+        // Set mock zoom activity URL for page as exception messages expect it.
+        $PAGE->set_url(new moodle_url('/mod/zoom/view.php?id=123'));
         $message = (new invitation(
             $this->get_mock_invitation_message_scheduledmeeting()
         ))->get_display_string($zoom->cmid, $user->id);
         $this->assertDebuggingCalled('No match found in zoom invitation for element: "joinurl" with pattern: "/nomatch/mi".');
+        $this->assertNull($message);
+    }
+
+    /**
+     * Test no-match for a non-protected element does not hide the whole invitation.
+     */
+    public function test_display_message_when_optional_element_regex_has_no_match(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('invitationremoveinvite', '1', 'zoom');
+        set_config('invitation_invite', '/nomatch/mi', 'zoom');
+        $course = $this->getDataGenerator()->create_course();
+        $zoom = $this->getDataGenerator()->create_module('zoom', ['course' => $course]);
+        $message = (new invitation(
+            $this->get_mock_invitation_message_scheduledmeeting()
+        ))->get_display_string($zoom->cmid);
+        $this->assertDebuggingCalled('No match found in zoom invitation for element: "invite" with pattern: "/nomatch/mi".');
+        $this->assertNotNull($message);
     }
 
     /**

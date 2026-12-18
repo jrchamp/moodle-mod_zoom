@@ -54,22 +54,26 @@ $PAGE->set_title(format_string($zoom->name, true, ['context' => $context]));
 $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context]));
 $PAGE->requires->js_call_amd("mod_zoom/toggle_text", 'init');
 
-// Get Zoom user ID of current Moodle user.
-$zoomuserid = zoom_get_user_id(false);
-
-// Check if this user is the (real) host.
-$userisrealhost = ($zoomuserid === $zoom->host_id);
-
 // Get the alternative hosts of the meeting.
 $alternativehosts = zoom_get_alternative_host_array_from_string($zoom->alternative_hosts);
 
-// Check if this user is the host or an alternative host.
+// Check if this user is an alternative host.
 // Lowercase email addresses so that we can do case-insensitive comparisons.
 $userapiidentifier = zoom_get_api_identifier($USER);
 if (filter_var($userapiidentifier, FILTER_VALIDATE_EMAIL) !== false) {
     $userapiidentifier = strtolower($userapiidentifier);
 }
-$userishost = ($userisrealhost || in_array($userapiidentifier, $alternativehosts, true));
+$useralternativehost = in_array($userapiidentifier, $alternativehosts, true);
+
+// Only resolve the Zoom user ID when it can affect host status.
+$userisrealhost = false;
+if (has_capability('mod/zoom:addinstance', $context) || $useralternativehost) {
+    $zoomuserid = zoom_get_user_id(false);
+    $userisrealhost = ($zoomuserid === $zoom->host_id);
+}
+
+// Check if this user is the host or an alternative host.
+$userishost = ($userisrealhost || $useralternativehost);
 
 // Get host user from Zoom.
 $showrecreate = false;

@@ -39,6 +39,12 @@ class invitation {
      */
     public const PREFIX = 'invitation_';
 
+    /**
+     * Elements whose removal is required when the user lacks the corresponding capability.
+     * @var string[]
+     */
+    private const PROTECTED_ELEMENTS = ['joinurl', 'dialin', 'onetapmobile', 'sip', 'h323'];
+
     /** @var string|null $invitation The unaltered zoom invitation text. */
     private $invitation;
 
@@ -109,8 +115,11 @@ class invitation {
             try {
                 $displaystring = $this->remove_element($displaystring, $element);
             } catch (moodle_exception $e) {
-                // If the regex parsing fails, log a debugging message and return the whole invitation.
+                // If the regex parsing fails, log a debugging message.
                 debugging($e->getMessage(), DEBUG_DEVELOPER);
+                if (in_array($element, self::PROTECTED_ELEMENTS, true)) {
+                    return null;
+                }
             }
         }
 
@@ -158,14 +167,11 @@ class invitation {
 
         // Add debugging message to assist site administrator in testing regex patterns if no match is found.
         if (empty($count)) {
-            debugging(
-                get_string(
-                    'invitationmatchnotfound',
-                    'mod_zoom',
-                    ['element' => $element, 'pattern' => $configregex[$element]]
-                ),
-                DEBUG_DEVELOPER
-            );
+            $params = ['element' => $element, 'pattern' => $configregex[$element]];
+            if (in_array($element, self::PROTECTED_ELEMENTS, true)) {
+                throw new moodle_exception('invitationmatchnotfound', 'mod_zoom', '', $params);
+            }
+            debugging(get_string('invitationmatchnotfound', 'mod_zoom', $params), DEBUG_DEVELOPER);
         }
 
         return $result;

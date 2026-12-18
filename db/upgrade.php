@@ -1028,7 +1028,8 @@ function xmldb_zoom_upgrade($oldversion) {
         // Normalise stored alternative host lists.
         require_once($CFG->dirroot . '/mod/zoom/locallib.php');
 
-        $zoomrecords = $DB->get_recordset_select('zoom', "alternative_hosts IS NOT NULL AND alternative_hosts <> ''");
+        $select = $DB->sql_isnotempty('zoom', 'alternative_hosts', true, true);
+        $zoomrecords = $DB->get_recordset_select('zoom', $select);
         foreach ($zoomrecords as $zoomrecord) {
             $normalised = zoom_normalise_alternative_hosts($zoomrecord->alternative_hosts);
             if ($normalised !== $zoomrecord->alternative_hosts) {

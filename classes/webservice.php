@@ -315,12 +315,12 @@ class webservice {
 
                     // Check if we hit the max requests per minute (only for Dashboard API).
                     if (
-                        array_key_exists('x-ratelimit-type', $header) &&
+                        isset($header['x-ratelimit-type']) &&
                         $header['x-ratelimit-type'] == 'QPS' &&
                         strpos($path, 'metrics') !== false
                     ) {
                         $timediff = 60; // Try the next minute.
-                    } else if (array_key_exists('retry-after', $header)) {
+                    } else if (isset($header['retry-after'])) {
                         $retryafter = strtotime($header['retry-after']);
                         $timediff = $retryafter - time();
                         // If we have no API calls remaining, save retry-after.
@@ -425,7 +425,7 @@ class webservice {
             $this->make_call($url, $data, 'post');
         } catch (moodle_exception $error) {
             // If the user already exists, the error will contain 'User already in the account'.
-            if (strpos($error->getMessage(), 'User already in the account') === true) {
+            if (strpos($error->getMessage(), 'User already in the account') !== false) {
                 return false;
             } else {
                 throw $error;
