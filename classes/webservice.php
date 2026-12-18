@@ -47,6 +47,12 @@ class webservice {
     public const MAX_RETRIES = 5;
 
     /**
+     * Maximum Retry-After interval to wait for in a web request, in seconds.
+     * @var int
+     */
+    public const MAX_WEB_RETRY_AFTER = 2;
+
+    /**
      * Default meeting_password_requirement object.
      * @var array
      */
@@ -221,6 +227,7 @@ class webservice {
         // Verify the peer certificate to mitigate MITM attacks.
         $curl->setopt([
             'CURLOPT_SSL_VERIFYPEER' => true,
+            'CURLOPT_TIMEOUT' => 30,
         ]);
 
         if (!empty($proxyhost)) {
@@ -299,11 +306,12 @@ class webservice {
                     }
 
                     $header = $curl->getResponse();
-                    // Header can have mixed case, normalize it.
+                    // Header can have mixed case, normalise it.
                     $header = array_change_key_case($header, CASE_LOWER);
 
                     // Default to 1 second for max requests per second limit.
                     $timediff = 1;
+                    $retryafter = null;
 
                     // Check if we hit the max requests per minute (only for Dashboard API).
                     if (
@@ -323,6 +331,11 @@ class webservice {
                             // When running CLI we might want to know how many calls remaining.
                             debugging('x-ratelimit-remaining = ' . $header['x-ratelimit-remaining']);
                         }
+                    }
+
+                    if (!CLI_SCRIPT && $timediff > self::MAX_WEB_RETRY_AFTER) {
+                        // Retry-After is a hard limit; do not block a web request for a long interval.
+                        throw new rate_limit_exception($response->message, $response->code);
                     }
 
                     debugging('Received 429 response, sleeping ' . strval($timediff) .
@@ -680,7 +693,7 @@ class webservice {
         }
 
         if (isset($zoom->alternative_hosts)) {
-            $data['settings']['alternative_hosts'] = $zoom->alternative_hosts;
+            $data['settings']['alternative_hosts'] = zoom_normalise_alternative_hosts($zoom->alternative_hosts);
         }
 
         if (isset($zoom->option_authenticated_users)) {
@@ -721,9 +734,9 @@ class webservice {
         } else {
             $recordingoption = get_config('zoom', 'recordingoption');
             if ($recordingoption === ZOOM_AUTORECORDING_USERDEFAULT) {
-                if (isset($zoom->schedule_for)) {
-                    $zoomuser = zoom_get_user($zoom->schedule_for);
-                    $zoomuserid = $zoomuser->id;
+                if (!empty($zoom->schedule_for)) {
+                    $zoomuser = zoom_get_user($zoom->schedule_for, false);
+                    $zoomuserid = $zoomuser === false ? $zoom->host_id : $zoomuser->id;
                 } else {
                     $zoomuserid = $zoom->host_id;
                 }
@@ -869,6 +882,28 @@ class webservice {
         // Granular: webinar:update:webinar:admin.
         $url = ($zoom->webinar ? 'webinars/' : 'meetings/') . $zoom->meeting_id;
         $this->make_call($url, $this->database_to_api($zoom, $cmid), 'patch');
+        cache::make('mod_zoom', 'zoominvitation')->delete($zoom->meeting_id);
+    }
+
+    /**
+     * Update only the alternative hosts setting for a meeting or webinar.
+     *
+     * @param stdClass $zoom The meeting or webinar record.
+     * @param string $alternativehosts The alternative hosts list.
+     * @return void
+     */
+    public function update_meeting_alternative_hosts($zoom, $alternativehosts) {
+        // Classic: meeting:write:admin.
+        // Granular: meeting:update:meeting:admin.
+        // Classic: webinar:write:admin.
+        // Granular: webinar:update:webinar:admin.
+        $url = ($zoom->webinar ? 'webinars/' : 'meetings/') . $zoom->meeting_id;
+        $data = [
+            'settings' => [
+                'alternative_hosts' => zoom_normalise_alternative_hosts($alternativehosts),
+            ],
+        ];
+        $this->make_call($url, $data, 'patch');
     }
 
     /**
@@ -916,6 +951,13 @@ class webservice {
             return new invitation(null);
         }
 
+        $cache = cache::make('mod_zoom', 'zoominvitation');
+        $key = $zoom->meeting_id;
+        $cachedinvitation = $cache->get($key);
+        if ($cachedinvitation !== false) {
+            return new invitation($cachedinvitation);
+        }
+
         // Classic: meeting:read:admin.
         // Granular: meeting:read:invitation:admin.
         $url = 'meetings/' . $zoom->meeting_id . '/invitation';
@@ -927,6 +969,7 @@ class webservice {
             return new invitation(null);
         }
 
+        $cache->set($key, $response->invitation);
         return new invitation($response->invitation);
     }
 

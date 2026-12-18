@@ -128,18 +128,12 @@ class mod_zoom_mod_form extends moodleform_mod {
         }
 
         if (!$isnew) {
-            try {
-                zoom_webservice()->get_meeting_webinar_info($this->current->meeting_id, $this->current->webinar);
-            } catch (\mod_zoom\webservice_exception $error) {
+            if (!zoom_meeting_exists_on_zoom($this->current)) {
                 // If the meeting can't be found, offer to recreate the meeting on Zoom.
-                if (zoom_is_meeting_gone_error($error)) {
-                    $errstring = 'zoomerr_meetingnotfound';
-                    $param = zoom_meetingnotfound_param($this->_cm->id);
-                    $nexturl = "/mod/zoom/view.php?id=" . $this->_cm->id;
-                    zoom_fatal_error($errstring, 'mod_zoom', $nexturl, $param, "meeting/get : $error");
-                } else {
-                    throw $error;
-                }
+                $errstring = 'zoomerr_meetingnotfound';
+                $param = zoom_meetingnotfound_param($this->_cm->id);
+                $nexturl = "/mod/zoom/view.php?id=" . $this->_cm->id;
+                zoom_fatal_error($errstring, 'mod_zoom', $nexturl, $param);
             }
         }
 
@@ -421,12 +415,20 @@ class mod_zoom_mod_form extends moodleform_mod {
             $groups = groups_get_all_groups($courseid);
             $participants = get_enrolled_users($context);
 
+            // Only show email addresses when the user is allowed to see them.
+            $identityfields = zoom_get_identity_fields($context);
+            $showemail = in_array('email', $identityfields, true);
+
             // Getting Course participants.
             $courseparticipants = [];
             foreach ($participants as $participant) {
+                $participantname = fullname($participant);
+                if ($showemail) {
+                    $participantname .= ' <' . $participant->email . '>';
+                }
                 $courseparticipants[] = [
                     'participantid' => $participant->id,
-                    'participantname' => fullname($participant) . ' <' . $participant->email . '>',
+                    'participantname' => $participantname,
                 ];
             }
 
@@ -755,7 +757,10 @@ class mod_zoom_mod_form extends moodleform_mod {
                 if (!$isnew) {
                     $mform->disabledIf('schedule_for', 'change_schedule_for');
                     $mform->addElement('checkbox', 'change_schedule_for', get_string('changehost', 'zoom'));
-                    $mform->setDefault('schedule_for', strtolower(zoom_get_user($this->current->host_id)->email));
+                    $hostuser = zoom_get_user($this->current->host_id);
+                    if ($hostuser !== false) {
+                        $mform->setDefault('schedule_for', strtolower($hostuser->email));
+                    }
                 } else {
                     $mform->setDefault('schedule_for', strtolower(zoom_get_api_identifier($USER)));
                 }
@@ -865,8 +870,8 @@ class mod_zoom_mod_form extends moodleform_mod {
             }
 
             $scheduleforuser = current($values);
-            $zoomuser = zoom_get_user($scheduleforuser);
-            $zoomuserid = $zoomuser->id;
+            $zoomuser = zoom_get_user($scheduleforuser, false);
+            $zoomuserid = $zoomuser === false ? false : $zoomuser->id;
         } else if (!empty($this->current->host_id)) {
             $zoomuserid = $this->current->host_id;
         } else {
@@ -963,6 +968,11 @@ class mod_zoom_mod_form extends moodleform_mod {
                     }
                 }
             }
+        }
+
+        // Store alternative hosts in a consistent, normalised format.
+        if (isset($data->alternative_hosts)) {
+            $data->alternative_hosts = zoom_normalise_alternative_hosts($data->alternative_hosts);
         }
 
         // Add some postprocessing around the recurrence settings.

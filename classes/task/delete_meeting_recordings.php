@@ -88,9 +88,18 @@ class delete_meeting_recordings extends scheduled_task {
 
         mtrace('Checking if any meeting recordings in Moodle have been removed from Zoom...');
 
-        // Get all recordings stored in Moodle, grouped by meetinguuid.
-        $zoomrecordings = zoom_get_meeting_recordings_grouped();
-        foreach ($zoomrecordings as $meetinguuid => $recordings) {
+        // Get all recording meeting UUIDs stored in Moodle.
+        $meetinguuids = $DB->get_fieldset_sql('SELECT DISTINCT meetinguuid FROM {zoom_meeting_recordings}');
+        foreach ($meetinguuids as $meetinguuid) {
+            $recordings = [];
+            $records = $DB->get_records(
+                'zoom_meeting_recordings',
+                ['meetinguuid' => $meetinguuid],
+                'recordingstart ASC'
+            );
+            foreach ($records as $recording) {
+                $recordings[$recording->zoomrecordingid] = $recording;
+            }
             try {
                 // Now check which recordings still exist on Zoom.
                 $recordinglist = $service->get_recording_url_list($meetinguuid);

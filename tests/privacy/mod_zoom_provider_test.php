@@ -48,6 +48,9 @@ final class mod_zoom_provider_test extends provider_testcase {
     /** @var object The second student object. */
     protected $student2;
 
+    /** @var object A user who is only an alternative host. */
+    protected $alternativehost;
+
     /** @var object The course module object.*/
     protected $cm;
 
@@ -74,9 +77,18 @@ final class mod_zoom_provider_test extends provider_testcase {
         // Create a student enrolled in zoom activity.
         $student = $generator->create_user();
         $student2 = $generator->create_user();
+        $alternativehost = $generator->create_user();
         $studentrole = $DB->get_record('role', ['shortname' => 'student']);
         $generator->enrol_user($student->id, $course->id, $studentrole->id);
         $generator->enrol_user($student2->id, $course->id, $studentrole->id);
+        $generator->enrol_user($alternativehost->id, $course->id, $studentrole->id);
+        // Set alternative hosts: one student and one user who is not a participant.
+        $DB->set_field(
+            'zoom',
+            'alternative_hosts',
+            strtolower($alternativehost->email) . ',' . strtolower($student->email),
+            ['id' => $zoom->id]
+        );
         // Fill all related data tables.
         $meeting = (object) [
             'id' => 12345,
@@ -141,6 +153,7 @@ final class mod_zoom_provider_test extends provider_testcase {
         $this->course = $course;
         $this->student = $student;
         $this->student2 = $student2;
+        $this->alternativehost = $alternativehost;
         $this->cm = $cm;
     }
 
@@ -153,15 +166,17 @@ final class mod_zoom_provider_test extends provider_testcase {
         $newcollection = provider::get_metadata($collection);
         $itemcollection = $newcollection->get_collection();
 
-        $this->assertCount(5, $itemcollection);
+        $this->assertCount(6, $itemcollection);
         $table = reset($itemcollection);
         $table2 = $itemcollection[1];
         $table3 = $itemcollection[2];
         $table4 = $itemcollection[3];
+        $table5 = $itemcollection[4];
         $this->assertEquals('zoom_meeting_participants', $table->get_name());
         $this->assertEquals('zoom_meeting_details', $table2->get_name());
         $this->assertEquals('zoom_meeting_recordings_view', $table3->get_name());
         $this->assertEquals('zoom_breakout_participants', $table4->get_name());
+        $this->assertEquals('zoom', $table5->get_name());
 
         $privacyfields1 = $table->get_privacy_fields();
         $this->assertArrayHasKey('name', $privacyfields1);
@@ -186,6 +201,11 @@ final class mod_zoom_provider_test extends provider_testcase {
         $this->assertArrayHasKey('userid', $privacyfields4);
 
         $this->assertEquals('privacy:metadata:zoom_breakout_participants', $table4->get_summary());
+
+        $privacyfields5 = $table5->get_privacy_fields();
+        $this->assertArrayHasKey('alternative_hosts', $privacyfields5);
+
+        $this->assertEquals('privacy:metadata:zoom_table', $table5->get_summary());
     }
 
     /**
@@ -204,6 +224,12 @@ final class mod_zoom_provider_test extends provider_testcase {
         $contextforuser2 = $contextlist2->current();
         $cmcontext2 = context_module::instance($this->cm->id);
         $this->assertEquals($cmcontext2->id, $contextforuser2->id);
+
+        // A user who is only an alternative host should also be found.
+        $contextlist3 = provider::get_contexts_for_userid($this->alternativehost->id);
+        $this->assertCount(1, $contextlist3);
+        $contextforuser3 = $contextlist3->current();
+        $this->assertEquals($cmcontext2->id, $contextforuser3->id);
     }
 
     /**
@@ -216,7 +242,10 @@ final class mod_zoom_provider_test extends provider_testcase {
         $userlist = new userlist($cmcontext, 'mod_zoom');
         provider::get_users_in_context($userlist);
 
-        $this->assertEquals([$this->student->id, $this->student2->id], $userlist->get_userids());
+        $this->assertEqualsCanonicalizing(
+            [$this->student->id, $this->student2->id, $this->alternativehost->id],
+            $userlist->get_userids()
+        );
     }
 
     /**
@@ -228,6 +257,11 @@ final class mod_zoom_provider_test extends provider_testcase {
 
         // Export all of the data for the context.
         $this->export_context_data_for_user($this->student->id, $cmcontext, 'mod_zoom');
+        $writer = writer::with_context($cmcontext);
+        $this->assertTrue($writer->has_any_data());
+
+        // Export the data for the alternative host.
+        $this->export_context_data_for_user($this->alternativehost->id, $cmcontext, 'mod_zoom');
         $writer = writer::with_context($cmcontext);
         $this->assertTrue($writer->has_any_data());
     }
@@ -266,6 +300,9 @@ final class mod_zoom_provider_test extends provider_testcase {
 
         $newzmrecordingviewcount = $DB->count_records('zoom_meeting_recordings_view');
         $this->assertEquals(0, $newzmrecordingviewcount);
+
+        $alternativehosts = $DB->get_field('zoom', 'alternative_hosts', ['id' => $this->zoominstance->id]);
+        $this->assertEquals('', $alternativehosts);
     }
 
     /**
@@ -291,6 +328,30 @@ final class mod_zoom_provider_test extends provider_testcase {
 
         $newzmrecordingviewcount = $DB->count_records('zoom_meeting_recordings_view');
         $this->assertEquals(1, $newzmrecordingviewcount);
+
+        $alternativehosts = $DB->get_field('zoom', 'alternative_hosts', ['id' => $this->zoominstance->id]);
+        $this->assertStringNotContainsString(strtolower($this->student->email), $alternativehosts);
+        $this->assertStringContainsString(strtolower($this->alternativehost->email), $alternativehosts);
+    }
+
+    /**
+     * Test that deleting an alternative-host-only user does not remove other users' data.
+     * @covers ::delete_data_for_user
+     */
+    public function test_delete_data_for_alternative_host_only(): void {
+        global $DB;
+
+        $context = context_module::instance($this->cm->id);
+        $contextlist = new approved_contextlist($this->alternativehost, 'mod_zoom', [$context->id]);
+
+        provider::delete_data_for_user($contextlist);
+
+        $alternativehosts = $DB->get_field('zoom', 'alternative_hosts', ['id' => $this->zoominstance->id]);
+        $this->assertStringNotContainsString(strtolower($this->alternativehost->email), $alternativehosts);
+        $this->assertStringContainsString(strtolower($this->student->email), $alternativehosts);
+
+        $this->assertEquals(2, $DB->count_records('zoom_meeting_participants'));
+        $this->assertEquals(2, $DB->count_records('zoom_meeting_recordings_view'));
     }
 
     /**
@@ -319,5 +380,10 @@ final class mod_zoom_provider_test extends provider_testcase {
 
         $newzmrecordingviewcount = $DB->count_records('zoom_meeting_recordings_view');
         $this->assertEquals(0, $newzmrecordingviewcount);
+
+        $alternativehosts = $DB->get_field('zoom', 'alternative_hosts', ['id' => $this->zoominstance->id]);
+        $this->assertStringNotContainsString(strtolower($this->student->email), $alternativehosts);
+        $this->assertStringNotContainsString(strtolower($this->student2->email), $alternativehosts);
+        $this->assertStringContainsString(strtolower($this->alternativehost->email), $alternativehosts);
     }
 }

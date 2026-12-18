@@ -176,7 +176,7 @@ class get_meeting_reports extends scheduled_task {
 
         // Sort all meetings based on end_time so that we know where to pick
         // up again if we run out of API calls.
-        $allmeetings = array_map([$this, 'normalize_meeting'], $allmeetings);
+        $allmeetings = array_map([$this, 'normalise_meeting'], $allmeetings);
         usort($allmeetings, [$this, 'cmp']);
 
         mtrace("Processing " . count($allmeetings) . " meetings");
@@ -249,13 +249,20 @@ class get_meeting_reports extends scheduled_task {
                 'zoom_meeting_participants',
                 ['uuid' => $participant->id],
                 null,
-                'id, userid, name'
+                'id, userid, name, user_email'
             );
 
             if (!empty($participantmatches)) {
                 // Found some previous matches. Find first one with userid set.
+                // Only trust it when the stored and current Zoom emails agree;
+                // older versions could store a name-based (unverified) userid.
                 foreach ($participantmatches as $participantmatch) {
-                    if (!empty($participantmatch->userid)) {
+                    if (
+                        !empty($participantmatch->userid)
+                        && !empty($participant->user_email)
+                        && !empty($participantmatch->user_email)
+                        && strcasecmp($participant->user_email, $participantmatch->user_email) === 0
+                    ) {
                         $moodleuserid = $participantmatch->userid;
                         $name = $participantmatch->name;
                         break;
@@ -266,19 +273,12 @@ class get_meeting_reports extends scheduled_task {
 
         // Did not find a previous match.
         if (empty($moodleuserid)) {
-            if (!empty($participant->user_email) && ($moodleuserid = array_search(strtoupper($participant->user_email), $emails))) {
-                // Found email from list of enrolled users.
-                $name = $names[$moodleuserid];
-            } else if (
-                preg_match('/^\((\d+)\)\s*(.+)$/', $participant->name, $matches)
-                && isset($names[$matches[1]])
-                && $names[$matches[1]] === strtoupper(trim($matches[2]))
+            if (
+                !empty($participant->user_email)
+                && ($matcheduserid = array_search(strtoupper($participant->user_email), $emails)) !== false
             ) {
-                // The display name is self-chosen, so only trust its id when the name also matches.
-                $moodleuserid = (int) $matches[1];
-                $name = $names[$moodleuserid];
-            } else if (!empty($participant->name) && ($moodleuserid = array_search(strtoupper($participant->name), $names))) {
-                // Found name from list of enrolled users.
+                // Found email from list of enrolled users.
+                $moodleuserid = $matcheduserid;
                 $name = $names[$moodleuserid];
             } else if (
                 !empty($participant->user_email)
@@ -291,9 +291,19 @@ class get_meeting_reports extends scheduled_task {
                 // This is the case where someone attends the meeting, but is not enrolled in the class.
                 $moodleuserid = $moodleuser->id;
                 $name = strtoupper(fullname($moodleuser));
-            } else if (!empty($participant->name) && ($moodleuserid = $this->match_name($participant->name, $names))) {
-                // Found name by using fuzzy text search.
-                $name = $names[$moodleuserid];
+            } else if (
+                preg_match('/^\((\d+)\)\s*(.+)$/', $participant->name, $matches)
+                && isset($names[$matches[1]])
+                && $names[$matches[1]] === strtoupper(trim($matches[2]))
+            ) {
+                // A self-chosen display name is only used for display, never for automatic grading.
+                $name = $names[(int) $matches[1]];
+            } else if (!empty($participant->name) && ($matcheduserid = array_search(strtoupper($participant->name), $names))) {
+                // Found name from list of enrolled users. Display only, never trust it for grading.
+                $name = $names[$matcheduserid];
+            } else if (!empty($participant->name) && ($matcheduserid = $this->match_name($participant->name, $names))) {
+                // Found name by using fuzzy text search. Display only, never trust it for grading.
+                $name = $names[$matcheduserid];
             } else {
                 // Did not find any matches, so use what is given by Zoom.
                 $name = $participant->name;
@@ -386,7 +396,7 @@ class get_meeting_reports extends scheduled_task {
             // This API call returns information about meetings and webinars,
             // don't need extra functionality for webinars.
             $usersmeetings = [];
-            if (in_array($activehostsuuid, $localhosts)) {
+            if (in_array($activehostsuuid, $localhosts, true)) {
                 $this->debugmsg('Getting meetings for host uuid ' . $activehostsuuid);
                 try {
                     $usersmeetings = $this->service->get_user_report($activehostsuuid, $start, $end);
@@ -523,7 +533,7 @@ class get_meeting_reports extends scheduled_task {
     /**
      * Saves meeting details and participants for reporting.
      *
-     * @param object $meeting    Normalized meeting object
+     * @param object $meeting    Normalised meeting object
      * @return boolean
      */
     public function process_meeting_reports($meeting) {
@@ -983,26 +993,26 @@ class get_meeting_reports extends scheduled_task {
 
     /**
      * The meeting object from the Dashboard API differs from the Report API, so
-     * normalize the meeting object to conform to what is expected it the
+     * normalise the meeting object to conform to what is expected it the
      * database.
      *
      * @param object $meeting
-     * @return object   Normalized meeting object
+     * @return object   Normalised meeting object
      */
-    public function normalize_meeting($meeting) {
-        $normalizedmeeting = new stdClass();
+    public function normalise_meeting($meeting) {
+        $normalisedmeeting = new stdClass();
 
         // Returned meeting object will not be using Zoom's id, because it is a
         // primary key in our own tables.
-        $normalizedmeeting->meeting_id = $meeting->id;
+        $normalisedmeeting->meeting_id = $meeting->id;
 
         // Convert times to Unixtimestamps.
-        $normalizedmeeting->start_time = strtotime($meeting->start_time);
-        $normalizedmeeting->end_time = strtotime($meeting->end_time);
+        $normalisedmeeting->start_time = strtotime($meeting->start_time);
+        $normalisedmeeting->end_time = strtotime($meeting->end_time);
 
         // Copy values that are named the same.
-        $normalizedmeeting->uuid = $meeting->uuid;
-        $normalizedmeeting->topic = $meeting->topic;
+        $normalisedmeeting->uuid = $meeting->uuid;
+        $normalisedmeeting->topic = $meeting->topic;
 
         // Dashboard API has duration as H:M:S while report has it in seconds.
         $timeparts = explode(':', $meeting->duration);
@@ -1010,22 +1020,22 @@ class get_meeting_reports extends scheduled_task {
         // Convert duration into seconds.
         if (count($timeparts) === 1) {
             // Time is already in seconds.
-            $normalizedmeeting->duration = intval($meeting->duration);
+            $normalisedmeeting->duration = intval($meeting->duration);
         } else if (count($timeparts) === 2) {
             // Time is in MM:SS format.
-            $normalizedmeeting->duration = 60 * $timeparts[0] + $timeparts[1];
+            $normalisedmeeting->duration = 60 * $timeparts[0] + $timeparts[1];
         } else {
             // Time is in HH:MM:SS format.
-            $normalizedmeeting->duration = 3600 * $timeparts[0] + 60 * $timeparts[1] + $timeparts[2];
+            $normalisedmeeting->duration = 3600 * $timeparts[0] + 60 * $timeparts[1] + $timeparts[2];
         }
 
         // Copy values that are named differently.
-        $normalizedmeeting->participants_count = $meeting->participants ?? $meeting->participants_count;
+        $normalisedmeeting->participants_count = $meeting->participants ?? $meeting->participants_count;
 
         // Dashboard API does not have total_minutes.
-        $normalizedmeeting->total_minutes = $meeting->total_minutes ?? null;
+        $normalisedmeeting->total_minutes = $meeting->total_minutes ?? null;
 
-        return $normalizedmeeting;
+        return $normalisedmeeting;
     }
 
     /**

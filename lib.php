@@ -92,8 +92,22 @@ function zoom_add_instance(stdClass $zoom, ?mod_zoom_mod_form $mform = null) {
 
     $zoom->course = (int) $zoom->course;
 
+    if (isset($zoom->alternative_hosts)) {
+        $zoom->alternative_hosts = zoom_normalise_alternative_hosts($zoom->alternative_hosts);
+    }
+
     // Only the current user may host; use schedule_for for delegation.
     $zoom->host_id = zoom_get_user_id();
+
+    // Resolve the delegated host before creating the meeting, so we fail early.
+    $scheduledhostid = null;
+    if (!empty($zoom->schedule_for)) {
+        $correcthostzoomuser = zoom_get_user($zoom->schedule_for, false);
+        if ($correcthostzoomuser === false) {
+            throw new moodle_exception('invalidscheduleuser', 'mod_zoom');
+        }
+        $scheduledhostid = $correcthostzoomuser->id;
+    }
 
     $zoom->breakoutrooms = [];
     if (!empty($zoom->rooms)) {
@@ -104,13 +118,9 @@ function zoom_add_instance(stdClass $zoom, ?mod_zoom_mod_form $mform = null) {
     $response = zoom_webservice()->create_meeting($zoom, $zoom->coursemodule);
     $zoom = populate_zoom_from_response($zoom, $response);
     $zoom->timemodified = time();
-    if (!empty($zoom->schedule_for)) {
-        // Wait until after receiving a successful response from zoom to update the host
-        // based on the schedule_for field. Zoom handles the schedule for on their
-        // end, but returns the host as the person who created the meeting, not the person
-        // that it was scheduled for.
-        $correcthostzoomuser = zoom_get_user($zoom->schedule_for);
-        $zoom->host_id = $correcthostzoomuser->id;
+    if ($scheduledhostid !== null) {
+        // Zoom returns the meeting creator as the host, not the scheduled user.
+        $zoom->host_id = $scheduledhostid;
     }
 
     if (isset($zoom->recurring) && isset($response->occurrences) && empty($response->occurrences)) {
@@ -159,6 +169,10 @@ function zoom_update_instance(stdClass $zoom, ?mod_zoom_mod_form $mform = null) 
 
     $zoom->timemodified = time();
 
+    if (isset($zoom->alternative_hosts)) {
+        $zoom->alternative_hosts = zoom_normalise_alternative_hosts($zoom->alternative_hosts);
+    }
+
     // Deals with password manager issues.
     if (isset($zoom->meetingcode)) {
         $zoom->password = $zoom->meetingcode;
@@ -198,7 +212,7 @@ function zoom_update_instance(stdClass $zoom, ?mod_zoom_mod_form $mform = null) 
         zoom_webservice()->update_meeting($zoom, $zoom->coursemodule);
         if (!empty($zoom->schedule_for)) {
             // Only update this if we actually get a valid user.
-            if ($correcthostzoomuser = zoom_get_user($zoom->schedule_for)) {
+            if ($correcthostzoomuser = zoom_get_user($zoom->schedule_for, false)) {
                 $zoom->host_id = $correcthostzoomuser->id;
                 $DB->update_record('zoom', $zoom);
             }
@@ -314,7 +328,7 @@ function populate_zoom_from_response(stdClass $zoom, stdClass $response) {
         ZOOM_RECURRING_WEBINAR,
         ZOOM_RECURRING_FIXED_WEBINAR,
     ];
-    $newzoom->recurring = in_array($response->type, $recurringtypes);
+    $newzoom->recurring = in_array((int) $response->type, $recurringtypes, true);
     if (!empty($response->occurrences)) {
         $newzoom->occurrences = [];
         // Normalise the occurrence times.
@@ -342,7 +356,7 @@ function populate_zoom_from_response(stdClass $zoom, stdClass $response) {
     }
 
     if (isset($response->settings->alternative_hosts)) {
-        $newzoom->alternative_hosts = $response->settings->alternative_hosts;
+        $newzoom->alternative_hosts = zoom_normalise_alternative_hosts($response->settings->alternative_hosts);
     }
 
     if (isset($response->settings->mute_upon_entry)) {

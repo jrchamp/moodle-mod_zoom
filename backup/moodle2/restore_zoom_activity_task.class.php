@@ -70,7 +70,7 @@ class restore_zoom_activity_task extends restore_activity_task {
         $rules = [];
 
         $rules[] = new restore_decode_rule('ZOOMVIEWBYID', '/mod/zoom/view.php?id=$1', 'course_module');
-        $rules[] = new restore_decode_rule('ZOOMINDEX', '/mod/zoom/index.php?id=$1', 'course_module');
+        $rules[] = new restore_decode_rule('ZOOMINDEX', '/mod/zoom/index.php?id=$1', 'course');
 
         return $rules;
     }

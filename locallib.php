@@ -29,12 +29,6 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/zoom/lib.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/webservice_exception.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/api_limit_exception.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/bad_request_exception.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/not_found_exception.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/retry_failed_exception.php');
-require_once($CFG->dirroot . '/mod/zoom/classes/webservice.php');
 
 // Constants.
 // Audio options.
@@ -771,7 +765,7 @@ function zoom_get_alternative_host_array_from_string($alternativehoststring) {
 
     // The Zoom API has historically returned either semicolons or commas, so we need to support both.
     $alternativehoststring = str_replace(';', ',', $alternativehoststring);
-    $alternativehostarray = array_filter(explode(',', $alternativehoststring));
+    $alternativehostarray = array_filter(array_map('trim', explode(',', $alternativehoststring)));
 
     // Lowercase email addresses so that we can do case-insensitive comparisons.
     foreach ($alternativehostarray as $key => $value) {
@@ -780,6 +774,16 @@ function zoom_get_alternative_host_array_from_string($alternativehoststring) {
         }
     }
     return $alternativehostarray;
+}
+
+/**
+ * Normalise a comma-separated alternative hosts list for storage.
+ *
+ * @param string $alternativehosts The alternative hosts list.
+ * @return string The normalised list.
+ */
+function zoom_normalise_alternative_hosts($alternativehosts) {
+    return implode(',', zoom_get_alternative_host_array_from_string($alternativehosts));
 }
 
 /**
@@ -817,6 +821,21 @@ function zoom_get_api_identifier_fields() {
     }
 
     return $options;
+}
+
+/**
+ * Get the identity fields that the current user may see in the given context.
+ *
+ * @param context $context The context.
+ * @return array The visible identity fields.
+ */
+function zoom_get_identity_fields(context $context) {
+    if (class_exists('\core_user\fields')) {
+        return \core_user\fields::get_identity_fields($context, false);
+    }
+
+    // Moodle versions before 3.11 used a global function for this.
+    return get_extra_user_fields($context);
 }
 
 /**
@@ -1284,6 +1303,34 @@ function zoom_get_user_settings($identifier) {
 }
 
 /**
+ * Check whether a meeting still exists on Zoom, caching the result for a short time.
+ *
+ * @param stdClass $zoom The Zoom activity record.
+ * @return bool True if the meeting exists, false if it is gone.
+ * @throws moodle_exception For errors other than the meeting not existing.
+ */
+function zoom_meeting_exists_on_zoom($zoom) {
+    $cache = cache::make('mod_zoom', 'zoommeetinginfo');
+    $key = $zoom->meeting_id;
+    $exists = $cache->get($key);
+    if ($exists !== false) {
+        return (bool) $exists;
+    }
+
+    try {
+        zoom_webservice()->get_meeting_webinar_info($zoom->meeting_id, $zoom->webinar);
+        $cache->set($key, 1);
+        return true;
+    } catch (\mod_zoom\webservice_exception $error) {
+        if (zoom_is_meeting_gone_error($error)) {
+            $cache->set($key, 0);
+            return false;
+        }
+        throw $error;
+    }
+}
+
+/**
  * Get the zoom meeting registrants.
  *
  * @param string $meetingid Zoom meeting ID.
@@ -1291,7 +1338,15 @@ function zoom_get_user_settings($identifier) {
  * @return array Returns the registrants for the meeting or webinar (if found).
  */
 function zoom_get_meeting_registrants($meetingid, $iswebinar) {
-    return zoom_webservice()->get_meeting_registrants($meetingid, $iswebinar);
+    $cache = cache::make('mod_zoom', 'zoomregistrants');
+    $key = $meetingid;
+    $registrants = $cache->get($key);
+    if ($registrants === false) {
+        $registrants = zoom_webservice()->get_meeting_registrants($meetingid, $iswebinar);
+        $cache->set($key, $registrants);
+    }
+
+    return $registrants;
 }
 
 /**
@@ -1336,6 +1391,9 @@ function zoom_get_registrant_join_url($useremail, $meetingid, $iswebinar) {
 function zoom_get_user_display_name($zoomuserid) {
     try {
         $hostuser = zoom_get_user($zoomuserid);
+        if ($hostuser === false) {
+            return null;
+        }
 
         // Compose Moodle user object for host.
         $hostmoodleuser = new stdClass();
