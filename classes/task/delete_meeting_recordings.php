@@ -114,7 +114,8 @@ class delete_meeting_recordings extends scheduled_task {
                 // If recordings are in Moodle but not in Zoom, we need to remove them from Moodle as well.
                 foreach ($recordings as $zoomrecordingid => $recording) {
                     mtrace('Deleting recording with id: ' . $zoomrecordingid . ' because the recording is no longer in Zoom.');
-                    $DB->delete_records('zoom_meeting_recordings', ['zoomrecordingid' => $zoomrecordingid]);
+                    $DB->delete_records('zoom_meeting_recordings_view', ['recordingsid' => $recording->id]);
+                    $DB->delete_records('zoom_meeting_recordings', ['id' => $recording->id]);
                 }
             } catch (moodle_exception $e) {
                 mtrace('Exception occurred: ' . $e->getMessage());

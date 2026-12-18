@@ -1,5 +1,16 @@
 ### Releases ###
 
+#### v5.5.4 ####
+
+- Improvements based on MDL Shield review #741 (thanks @mdlshield, @jrchamp)
+    - Security: Invitation filtering now fails closed when protected invitation elements cannot be removed
+    - Security: Only locked, unique custom profile fields can be used as the Zoom API identifier; invalid selections fall back to email
+    - Privacy: Participant ID numbers only show when permitted by the identity field settings
+    - Bugfix: Delete associated recording view records when removing recordings that no longer exist on Zoom
+    - Bugfix: Fix duplicate-account detection in `autocreate_user()`
+    - Performance: Reduce per-activity database queries on course pages and avoid unnecessary Zoom user lookups when viewing activities
+    - Code quality: Make the alternative-host normalisation upgrade step portable and restrict the mobile template to the fields it needs
+
 #### v5.5.3 ####
 
 - Code quality: Use `core_external` class names with compatibility aliases for older Moodle #673 (thanks @hamzakhalem, @jrchamp, @smbader)

@@ -794,10 +794,17 @@ function zoom_normalise_alternative_hosts($alternativehosts) {
 function zoom_get_user_profile_fields() {
     global $DB;
 
-    $userfields = [];
-    $records = $DB->get_records('user_info_field', ['datatype' => 'text']);
-    foreach ($records as $record) {
-        $userfields[$record->shortname] = $record->name;
+    static $userfields = null;
+    if ($userfields === null) {
+        $userfields = [];
+        $records = $DB->get_records('user_info_field', [
+            'datatype' => 'text',
+            'locked' => 1,
+            'forceunique' => 1,
+        ]);
+        foreach ($records as $record) {
+            $userfields[$record->shortname] = $record->name;
+        }
     }
 
     return $userfields;
@@ -848,6 +855,15 @@ function zoom_get_identity_fields(context $context) {
 function zoom_get_api_identifier($user) {
     // Get the value from the config first.
     $field = get_config('zoom', 'apiidentifier');
+
+    // Only allow locked, unique custom profile fields; otherwise fall back to email.
+    $standardfields = ['email', 'username', 'idnumber'];
+    if (!in_array($field, $standardfields, true)) {
+        $profilefields = zoom_get_user_profile_fields();
+        if (!array_key_exists($field, $profilefields)) {
+            $field = 'email';
+        }
+    }
 
     $identifier = '';
     if (isset($user->$field)) {

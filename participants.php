@@ -38,9 +38,10 @@ global $DB;
 $context = context_module::instance($cm->id);
 require_capability('mod/zoom:addinstance', $context);
 
-// Only show email addresses when the user is allowed to see them.
+// Only show email addresses and ID numbers when the user is allowed to see them.
 $identityfields = zoom_get_identity_fields($context);
 $showemail = in_array('email', $identityfields, true);
+$showidnumber = in_array('idnumber', $identityfields, true);
 
 $uuid = required_param('uuid', PARAM_RAW);
 $export = optional_param('export', null, PARAM_ALPHA);
@@ -82,20 +83,23 @@ if (empty($export) || empty($participants)) {
 }
 
 // Loop through each user to generate id->idnumber mapping.
-$coursecontext = context_course::instance($course->id);
-$enrolled = get_enrolled_users($coursecontext);
 $moodleidtouids = [];
-foreach ($enrolled as $user) {
-    $moodleidtouids[$user->id] = $user->idnumber;
+if ($showidnumber) {
+    $coursecontext = context_course::instance($course->id);
+    $enrolled = get_enrolled_users($coursecontext);
+    foreach ($enrolled as $user) {
+        $moodleidtouids[$user->id] = $user->idnumber;
+    }
 }
 
 $table = new html_table();
-// If we are exporting, then put email as a separate column.
+// If we are exporting, then put identity fields in separate columns.
 if (!empty($export)) {
-    $table->head = [
-        get_string('idnumber'),
-        get_string('name'),
-    ];
+    $table->head = [];
+    if ($showidnumber) {
+        $table->head[] = get_string('idnumber');
+    }
+    $table->head[] = get_string('name');
     if ($showemail) {
         $table->head[] = get_string('email');
     }
@@ -105,13 +109,16 @@ if (!empty($export)) {
         get_string('duration', 'mod_zoom'),
     ]);
 } else {
-    $table->head = [
-        get_string('idnumber'),
+    $table->head = [];
+    if ($showidnumber) {
+        $table->head[] = get_string('idnumber');
+    }
+    $table->head = array_merge($table->head, [
         get_string('name'),
         get_string('jointime', 'mod_zoom'),
         get_string('leavetime', 'mod_zoom'),
         get_string('duration', 'mod_zoom'),
-    ];
+    ]);
 }
 
 foreach ($participants as $p) {
@@ -120,15 +127,26 @@ foreach ($participants as $p) {
     // Gets moodleuser so we can try to match information to Moodle database.
     $moodleuser = new stdClass();
     if (!empty($p->userid)) {
-        $moodleuser = $DB->get_record('user', ['id' => $p->userid], 'idnumber, email');
+        $fields = [];
+        if ($showidnumber) {
+            $fields[] = 'idnumber';
+        }
+        if ($showemail) {
+            $fields[] = 'email';
+        }
+        if (!empty($fields)) {
+            $moodleuser = $DB->get_record('user', ['id' => $p->userid], implode(', ', $fields));
+        }
     }
 
     // ID number.
     $idnumber = '';
-    if (array_key_exists($p->userid, $moodleidtouids)) {
-        $idnumber = $moodleidtouids[$p->userid];
-    } else if (isset($moodleuser->idnumber)) {
-        $idnumber = $moodleuser->idnumber;
+    if ($showidnumber) {
+        if (isset($moodleidtouids[$p->userid])) {
+            $idnumber = $moodleidtouids[$p->userid];
+        } else if (isset($moodleuser->idnumber)) {
+            $idnumber = $moodleuser->idnumber;
+        }
     }
 
     // Name/email.
@@ -142,12 +160,13 @@ foreach ($participants as $p) {
         }
     }
 
-    // Put email in separate column if we are exporting to Excel.
+    // Put identity fields in separate columns if we are exporting to Excel.
     if (!empty($export)) {
-        $row = [
-            $idnumber,
-            $name,
-        ];
+        $row = [];
+        if ($showidnumber) {
+            $row[] = $idnumber;
+        }
+        $row[] = $name;
         if ($showemail) {
             $row[] = $email;
         }
@@ -157,10 +176,11 @@ foreach ($participants as $p) {
             $safename = html_writer::link("mailto:$email", $safename);
         }
 
-        $row = [
-            s($idnumber),
-            $safename,
-        ];
+        $row = [];
+        if ($showidnumber) {
+            $row[] = s($idnumber);
+        }
+        $row[] = $safename;
     }
 
     // Join/leave times.

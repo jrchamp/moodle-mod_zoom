@@ -1383,12 +1383,18 @@ function zoom_get_coursemodule_info($coursemodule) {
  * @param cm_info $cm
  */
 function zoom_cm_info_dynamic(cm_info $cm) {
-    global $CFG, $DB;
+    global $CFG;
 
     require_once($CFG->dirroot . '/mod/zoom/locallib.php');
 
     if (method_exists($cm, 'override_customdata')) {
-        $moduleinstance = $DB->get_record('zoom', ['id' => $cm->instance], '*', MUST_EXIST);
+        $moduleinstance = (object) [
+            'id' => $cm->instance,
+            'start_time' => $cm->customdata['start_time'] ?? 0,
+            'duration' => $cm->customdata['duration'] ?? 0,
+            'recurring' => $cm->customdata['recurring'] ?? 0,
+            'recurrence_type' => $cm->customdata['recurrence_type'] ?? 0,
+        ];
 
         // Get meeting state from Zoom.
         [$inprogress, $available, $finished] = zoom_get_state($moduleinstance);
